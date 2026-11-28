@@ -44,9 +44,27 @@
 #include "editor.h"
 #include "Logger.h"
 
+class VBoard;
+
+// A side's pieces in hand, beside the board. VBoard does the painting and the clicks.
+class HandPanel : public QWidget
+{
+public:
+	HandPanel(VBoard* vboard, PieceColour colour, QWidget* parent) : QWidget(parent), _vboard(vboard), _colour(colour) {}
+
+protected:
+	void paintEvent(QPaintEvent*) override;
+	void mousePressEvent(QMouseEvent* event) override;
+
+private:
+	VBoard* _vboard;
+	PieceColour _colour;
+};
+
 class VBoard : public QWidget
 {
 	Q_OBJECT
+	friend class HandPanel;
 public:
 	explicit VBoard(QWidget *parent = nullptr);
 	~VBoard() override;
@@ -118,6 +136,13 @@ private:
 	std::string LastMoveText() const;
 	std::vector<std::pair<QString, QBrush*>> ColorTable();
 	static void DrawArrow(QPainter& painter, std::vector<QLineF> legs, const QColor& colour, int w, int h);
+	bool HasHandPanel() const;
+	bool CanUseHand() const;
+	bool CheckHandPiece();
+	std::vector<std::pair<PieceType, int>> HandTiles(PieceColour colour) const;
+	void PaintHand(QWidget* panel, PieceColour colour);
+	void HandClick(QWidget* panel, PieceColour colour, QMouseEvent* event);
+	void DropPiece(PieceType newPiece, int x, int y);
 
 	Board *_board;
 	Board *_editorBoard = nullptr;
@@ -125,6 +150,8 @@ private:
 	PieceStyle _pieceStyle = European;
 	EngineOutput _engineOutput = Verbose;
 	std::optional<Piece> _currentPiece;
+	std::optional<Piece> _handPiece; // picked up from a hand panel, waiting for a square
+	HandPanel* _hands[2] = {}; // Black's on the left, White's on the right
 	int _oldX = -1;
 	int _oldY = -1;
 	int _px = -1;

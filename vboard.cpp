@@ -1,13 +1,23 @@
 #include "vboard.h"
+#include <map>
 
 VBoard::VBoard(QWidget *parent) : QWidget(parent)
 {
 	setAttribute(Qt::WA_Hover, true);
+	if (parent != nullptr)
+	{
+		_hands[0] = new HandPanel(this, Black, parent);
+		_hands[1] = new HandPanel(this, White, parent);
+		_hands[0]->hide();
+		_hands[1]->hide();
+	}
     SetGameVariant(_gameVariant);
 }
 
 VBoard::~VBoard()
 {
+	delete _hands[0];
+	delete _hands[1];
 	delete _board;
 }
 
@@ -375,6 +385,120 @@ void VBoard::paintEvent(QPaintEvent *)
 	{
 		DrawLastMove(painter, w, h);
 	}
+	for (HandPanel* hand : _hands)
+	{
+		if (hand != nullptr) hand->update();
+	}
+}
+
+void HandPanel::paintEvent(QPaintEvent*)
+{
+	_vboard->PaintHand(this, _colour);
+}
+
+void HandPanel::mousePressEvent(QMouseEvent* event)
+{
+	_vboard->HandClick(this, _colour, event);
+}
+
+// The variants whose captured pieces come back as drops (Sittuyin's are its set-up pieces).
+bool VBoard::HasHandPanel() const
+{
+	static constexpr GameVariant variants[] = { MicroShogi, KyotoShogi, Shogi, MiniShogi, JudkinShogi, WhaleShogi, ToriShogi,
+		EuroShogi, YariShogi, CrazyWa, Sittuyin, CrazyHouse };
+	return std::ranges::find(variants, _gameVariant) != std::end(variants);
+}
+
+bool VBoard::CanUseHand() const
+{
+	return HasHandPanel() && !_editorMode && !_previewing && !(_comm != nullptr && _comm->is_connected_remotely() && _waitForOtherPlayer) &&
+		!(_blackEngine != nullptr && _blackEngine->IsActive() && _currentPlayer == Black) &&
+		!(_whiteEngine != nullptr && _whiteEngine->IsActive() && _currentPlayer == White);
+}
+
+// Whether the picked-up piece can still be dropped; a stale one (a rollback, a new variant) is let go.
+bool VBoard::CheckHandPiece()
+{
+	if (_handPiece == std::nullopt) return false;
+	if (_handPiece->Colour == _currentPlayer && CanUseHand())
+	{
+		const auto tiles = HandTiles(_currentPlayer);
+		if (std::ranges::any_of(tiles, [this](const auto& t) { return t.first == _handPiece->Type; })) return true;
+	}
+	_handPiece.reset();
+	repaint();
+	return false;
+}
+
+// One tile per piece type, in type order, with how many of it the side holds.
+std::vector<std::pair<PieceType, int>> VBoard::HandTiles(PieceColour colour) const
+{
+	const auto* store = dynamic_cast<const PieceStorage*>(_board);
+	if (store == nullptr) return {};
+	std::map<PieceType, int> counts;
+	for (const auto& [c, type] : store->CapturedPieces())
+	{
+		if (c == colour) counts[type]++;
+	}
+	return { counts.begin(), counts.end() };
+}
+
+// ponytail: tiles past the panel's length are clipped; a hand with more types than ranks needs two columns.
+void VBoard::PaintHand(QWidget* panel, PieceColour colour)
+{
+	QPainter painter(panel);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform);
+	const int cell = panel->width();
+	const auto tiles = HandTiles(colour);
+	for (int k = 0; k < static_cast<int>(tiles.size()); k++)
+	{
+		const auto [type, count] = tiles[k];
+		painter.save();
+		painter.translate(0, colour == Black ? k * cell : panel->height() - (k + 1) * cell);
+		painter.setPen(Qt::black);
+		const bool held = _handPiece != std::nullopt && _handPiece->Colour == colour && _handPiece->Type == type;
+		painter.setBrush(held ? _moveColor : _lightSquareColor);
+		painter.drawRect(0, 0, cell - 1, cell - 1);
+		GraphicsManager::DrawPiece(painter, Piece(type, colour), _gameVariant, _pieceStyle, cell, cell, 0, 0);
+		if (count > 1)
+		{
+			painter.drawText(QRect(0, 0, cell - 4, cell - 2), Qt::AlignRight | Qt::AlignBottom, QString::number(count));
+		}
+		painter.restore();
+	}
+}
+
+void VBoard::HandClick(QWidget* panel, PieceColour colour, QMouseEvent* event)
+{
+	if (event->button() == Qt::MouseButton::RightButton)
+	{
+		if (_handPiece != std::nullopt)
+		{
+			_handPiece.reset();
+			repaint();
+		}
+		return;
+	}
+	if (event->button() != Qt::MouseButton::LeftButton || colour != _currentPlayer || !CanUseHand()) return;
+	const int cell = panel->width();
+	const int y = static_cast<int>(event->position().y());
+	const int k = colour == Black ? y / cell : (panel->height() - 1 - y) / cell;
+	const auto tiles = HandTiles(colour);
+	if (k < 0 || k >= static_cast<int>(tiles.size())) return;
+	const PieceType type = tiles[k].first;
+	if (_handPiece != std::nullopt && _handPiece->Colour == colour && _handPiece->Type == type)
+	{
+		_handPiece.reset(); // a second click puts it back
+	}
+	else
+	{
+		_handPiece = Piece(type, colour);
+		_currentPiece = std::nullopt; // a board piece half-selected is let go
+		_moves.clear();
+		_shoots.clear();
+		CancelLionMove();
+	}
+	repaint();
 }
 
 // One shaft per leg with a single head on the last one, all in the one colour.
@@ -659,6 +783,7 @@ void VBoard::FinishMove(int x, int y, bool drop)
 	_lionFirstMove = { -1, -1 };
 	_lionSecondMove = { -1, -1 };
 	_firstShoot = { -1, -1 };
+	_handPiece.reset();
 	this->repaint();
 }
 
@@ -674,6 +799,12 @@ void VBoard::CancelLionMove()
 void VBoard::mousePressEvent(QMouseEvent* event)
 {
 	if (_previewing) return; // an earlier position is on show; it is not a position to play from
+	if (event->button() == Qt::MouseButton::LeftButton && CheckHandPiece())
+	{
+		DropPiece(_handPiece->Type, static_cast<int>(event->position().x()) / (width() / _board->GetWidth()),
+			static_cast<int>(event->position().y()) / (height() / _board->GetHeight()));
+		return;
+	}
 	if (!_editorMode && _gameVariant == Sittuyin && !dynamic_cast<SittuyinBoard*>(_board)->GetCapturedPieces(_currentPlayer).empty()) return;
 	if (event->button() != Qt::MouseButton::LeftButton) return;
 	const int w = this->size().width() / _board->GetWidth();
@@ -2191,7 +2322,8 @@ void VBoard::SetGameVariant(GameVariant gameVariant)
 	{
 		if (!this->_window->isMaximized() && !this->_window->isFullScreen())
 		{
-			this->_window->resize(_board->GetWidth() * s + 281, _board->GetHeight() * s + 101);
+			this->_window->resize((_board->GetWidth() + (HasHandPanel() ? 2 : 0)) * s + (HasHandPanel() ? 20 : 0) + 281,
+				_board->GetHeight() * s + 101);
 		}
 		Relayout();
 	}
@@ -2209,11 +2341,25 @@ void VBoard::Relayout()
 	constexpr int clockHeight = 90;
 	const int availWidth = area->width() - panelWidth - 3 * margin;
 	const int availHeight = area->height() - 2 * margin;
-	const int cell = std::max(8, std::min(availWidth / _board->GetWidth(), availHeight / _board->GetHeight()));
+	const bool hand = HasHandPanel() && _hands[0] != nullptr;
+	const int cell = std::max(8, std::min(hand ? (availWidth - 2 * margin) / (_board->GetWidth() + 2) : availWidth / _board->GetWidth(),
+		availHeight / _board->GetHeight()));
 	const int boardWidth = _board->GetWidth() * cell + 1;
 	const int boardHeight = _board->GetHeight() * cell + 1;
-	setGeometry(margin + std::max(0, (availWidth - boardWidth) / 2), margin + std::max(0, (availHeight - boardHeight) / 2),
-		boardWidth, boardHeight);
+	const int totalWidth = boardWidth + (hand ? 2 * (cell + margin) : 0);
+	const int left = margin + std::max(0, (availWidth - totalWidth) / 2);
+	const int top = margin + std::max(0, (availHeight - boardHeight) / 2);
+	const int boardLeft = left + (hand ? cell + margin : 0);
+	setGeometry(boardLeft, top, boardWidth, boardHeight);
+	for (HandPanel* panel : _hands)
+	{
+		if (panel != nullptr) panel->setVisible(hand);
+	}
+	if (hand)
+	{
+		_hands[0]->setGeometry(left, top, cell, boardHeight);
+		_hands[1]->setGeometry(boardLeft + boardWidth + margin, top, cell, boardHeight);
+	}
 	const int panelX = area->width() - panelWidth - margin;
 	const int textHeight = std::max(40, (availHeight - clockHeight - 2 * margin) / 2);
 	_groupBox->setGeometry(panelX, margin, panelWidth, clockHeight);
@@ -2251,6 +2397,7 @@ void VBoard::SetCurrentPlayer(PieceColour currentPlayer)
 	_lastMovePath.clear();
 	_moves.clear();
 	_shoots.clear();
+	_handPiece.reset();
 	_currentPlayer = currentPlayer;
 }
 
@@ -2796,6 +2943,12 @@ void VBoard::blackEngineReadyReadStandardError() const
 
 void VBoard::contextMenuEvent(QContextMenuEvent* event)
 {
+	if (_handPiece != std::nullopt) // right-click puts a picked-up piece back instead of opening the menu
+	{
+		_handPiece.reset();
+		repaint();
+		return;
+	}
 	if (_editorMode) return;
 
 	const int w = this->size().width() / _board->GetWidth();
@@ -2803,10 +2956,7 @@ void VBoard::contextMenuEvent(QContextMenuEvent* event)
 	const int x = event->x() / w;
 	const int y = event->y() / h;
 
-    if (_gameVariant != MicroShogi && _gameVariant != KyotoShogi && _gameVariant != Shogi && _gameVariant != MiniShogi &&
-		_gameVariant != JudkinShogi && _gameVariant != WhaleShogi && _gameVariant != ToriShogi && _gameVariant != EuroShogi &&
-		_gameVariant != YariShogi && _gameVariant != CrazyWa && _gameVariant != Sittuyin && _gameVariant != CrazyHouse &&
-		_gameVariant != MusketeerChess) return;
+	if (!HasHandPanel() && _gameVariant != MusketeerChess) return;
 	if ((_blackEngine != nullptr && _blackEngine->IsActive() && _currentPlayer == Black) ||
 		(_whiteEngine != nullptr && _whiteEngine->IsActive() && _currentPlayer == White)) return;
 	if (_gameVariant == MusketeerChess && _currentPlayer == White && dynamic_cast<MusketeerChessBoard*>(_board)->WhitePiecesToPlace == 0) return;
@@ -2838,172 +2988,176 @@ void VBoard::contextMenuEvent(QContextMenuEvent* event)
 	// Execute the menu at the cursor position
 	const QAction* selectedAction = menu.exec(event->globalPos());
 
-	// Handle the selected action
 	if (selectedAction != nullptr)
 	{
-        const PieceType newPiece = StringManager::Description2PieceType(_gameVariant, selectedAction->text().toStdString());
-		if (_board->GetData(x, y) != std::nullopt)
+		DropPiece(StringManager::Description2PieceType(_gameVariant, selectedAction->text().toStdString()), x, y);
+	}
+}
+
+// Drop a piece from the side to move's hand on (x, y), if the variant's drop rules allow it.
+void VBoard::DropPiece(PieceType newPiece, int x, int y)
+{
+	if (_board->GetData(x, y) != std::nullopt)
+	{
+		QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Square is already occupied",
+			QMessageBox::Ok, this);
+		mb.exec();
+		return;
+	}
+	if (_gameVariant == CrazyHouse && newPiece == Pawn && (y == 0 || y == _board->GetHeight() - 1))
+	{
+		QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place a pawn on the first or the last row",
+			QMessageBox::Ok, this);
+		mb.exec();
+		return;
+	}
+	if (std::ranges::find(shogiVariants, _gameVariant) != std::end(shogiVariants))
+	{
+		if (newPiece == Pawn)
 		{
-			QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Square is already occupied",
-				QMessageBox::Ok, this);
-			mb.exec();
-			return;
-		}
-		if (_gameVariant == CrazyHouse && newPiece == Pawn && (y == 0 || y == _board->GetHeight() - 1))
-		{
-			QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place a pawn on the first or the last row",
-				QMessageBox::Ok, this);
-			mb.exec();
-			return;
-		}
-		if (std::ranges::find(shogiVariants, _gameVariant) != std::end(shogiVariants))
-		{
-			if (newPiece == Pawn)
+			if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
 			{
-				if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place pawn on the last row",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
-				// Kyoto has neither rule: a pawn and a rook are one coin, so two pawns on a file are
-				// two different pieces, and a pawn drop may give check. Its engines offer both.
-				const std::optional<Piece> kp = _currentPlayer == White ? _board->GetData(x, y - 1) : _board->GetData(x, y + 1);
-				if (kp != std::nullopt && kp->Type == King && kp->Colour != _currentPlayer &&
-					_gameVariant != YariShogi && _gameVariant != KyotoShogi)
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot check king by the pawn drop",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
-				for (int index = 0; _gameVariant != KyotoShogi && index < _board->GetHeight(); index++)
-				{
-					const std::optional<Piece> p = _board->GetData(x, index);
-					if (p != std::nullopt && p->Type == Pawn && p->Colour == _currentPlayer)
-					{
-						QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place second pawn on the same column",
-							QMessageBox::Ok, this);
-						mb.exec();
-						return;
-					}
-				}
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place pawn on the last row",
+					QMessageBox::Ok, this);
+				mb.exec();
+				return;
 			}
-			else if (newPiece == Lance)
+			// Kyoto has neither rule: a pawn and a rook are one coin, so two pawns on a file are
+			// two different pieces, and a pawn drop may give check. Its engines offer both.
+			const std::optional<Piece> kp = _currentPlayer == White ? _board->GetData(x, y - 1) : _board->GetData(x, y + 1);
+			if (kp != std::nullopt && kp->Type == King && kp->Colour != _currentPlayer &&
+				_gameVariant != YariShogi && _gameVariant != KyotoShogi)
 			{
-				if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place lance on the last row",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot check king by the pawn drop",
+					QMessageBox::Ok, this);
+				mb.exec();
+				return;
 			}
-			else if (newPiece == Knight)
+			for (int index = 0; _gameVariant != KyotoShogi && index < _board->GetHeight(); index++)
 			{
-				if ((_currentPlayer == White && y <= 1) || (_currentPlayer == Black && y >= _board->GetHeight() - 2))
+				const std::optional<Piece> p = _board->GetData(x, index);
+				if (p != std::nullopt && p->Type == Pawn && p->Colour == _currentPlayer)
 				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place knight on the last two rows",
+					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place second pawn on the same column",
 						QMessageBox::Ok, this);
 					mb.exec();
 					return;
 				}
 			}
 		}
-		if (_gameVariant == Sittuyin)
+		else if (newPiece == Lance)
 		{
-			if (newPiece == Rook)
+			if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
 			{
-				if ((_currentPlayer == White && y != _board->GetHeight() - 1) || (_currentPlayer == Black && y != 0))
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Rook can only be placed on the first row",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
-			}
-			else
-			{
-				bool isValidCell;
-				if (_currentPlayer == White)
-				{
-					isValidCell = y >= _board->GetHeight() - 2 || (y == _board->GetHeight() - 3 && x > 3);
-				}
-				else
-				{
-					isValidCell = y <= 1 || (y == 2 && x <= 3);
-				}
-				if (!isValidCell)
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be placed on this square",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place lance on the last row",
+					QMessageBox::Ok, this);
+				mb.exec();
+				return;
 			}
 		}
-		if (_gameVariant == MusketeerChess)
+		else if (newPiece == Knight)
+		{
+			if ((_currentPlayer == White && y <= 1) || (_currentPlayer == Black && y >= _board->GetHeight() - 2))
+			{
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place knight on the last two rows",
+					QMessageBox::Ok, this);
+				mb.exec();
+				return;
+			}
+		}
+	}
+	if (_gameVariant == Sittuyin)
+	{
+		if (newPiece == Rook)
 		{
 			if ((_currentPlayer == White && y != _board->GetHeight() - 1) || (_currentPlayer == Black && y != 0))
 			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Pieces can only be placed on the first row",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-			if ((x == _board->GetWidth() - 1 || x == 0) && _board->GetData(4, y) != std::nullopt)
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be places on Rook file because another piece has been placed on the King file",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-			if (x == 4 && (_board->GetData(_board->GetWidth() - 1, y) != std::nullopt || _board->GetData(0, y) != std::nullopt))
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be places on King file because another piece has been placed on the Rook file",
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Rook can only be placed on the first row",
 					QMessageBox::Ok, this);
 				mb.exec();
 				return;
 			}
 		}
-		_board->SetData(x, y, Piece(newPiece, _currentPlayer));
-        const char sc = _board->GetStringCode(x, y)[0];
-		const std::shared_ptr<Engine> engine = _currentPlayer == White ? _blackEngine : _whiteEngine;
-		if (engine != nullptr && engine->IsActive() && _gameVariant != MusketeerChess)
+		else
 		{
-            if (engine->GetType() == USI)
-				engine->Move(sc, '*', _board->GetWidth() - x, y, ' ');
-			else
-				engine->Move(sc, '@', x, _board->GetHeight() - y, ' ');
-		}
-		EngineOutputHandler::AddMove(_board, _gameVariant, newPiece, sc, '*', x, y, ' ', ' ');
-		auto* store = dynamic_cast<PieceStorage*>(_board);
-		// A Kyoto coin is held under the face it was captured on; dropping the other face spends the same coin.
-		if (!store->RemoveCapturedPiece(newPiece, _currentPlayer) && _gameVariant == KyotoShogi)
-		{
-			store->RemoveCapturedPiece(KyotoFlip(newPiece), _currentPlayer);
-		}
-		if (_gameVariant == MusketeerChess)
-		{
+			bool isValidCell;
 			if (_currentPlayer == White)
 			{
-				dynamic_cast<MusketeerChessBoard*>(_board)->WhitePiecesToPlace--;
-				if (dynamic_cast<MusketeerChessBoard*>(_board)->WhitePiecesToPlace >= 0)
-				{
-					if (_blackEngine != nullptr && _blackEngine->IsActive()) return;
-				}
-				_musketeerPiece = newPiece;
+				isValidCell = y >= _board->GetHeight() - 2 || (y == _board->GetHeight() - 3 && x > 3);
 			}
 			else
 			{
-				dynamic_cast<MusketeerChessBoard*>(_board)->BlackPiecesToPlace--;
-				if (dynamic_cast<MusketeerChessBoard*>(_board)->BlackPiecesToPlace >= 0)
-				{
-					if (_whiteEngine != nullptr && _whiteEngine->IsActive()) return;
-				}
+				isValidCell = y <= 1 || (y == 2 && x <= 3);
+			}
+			if (!isValidCell)
+			{
+				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be placed on this square",
+					QMessageBox::Ok, this);
+				mb.exec();
+				return;
 			}
 		}
-		FinishMove(x, y, true);
 	}
+	if (_gameVariant == MusketeerChess)
+	{
+		if ((_currentPlayer == White && y != _board->GetHeight() - 1) || (_currentPlayer == Black && y != 0))
+		{
+			QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Pieces can only be placed on the first row",
+				QMessageBox::Ok, this);
+			mb.exec();
+			return;
+		}
+		if ((x == _board->GetWidth() - 1 || x == 0) && _board->GetData(4, y) != std::nullopt)
+		{
+			QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be places on Rook file because another piece has been placed on the King file",
+				QMessageBox::Ok, this);
+			mb.exec();
+			return;
+		}
+		if (x == 4 && (_board->GetData(_board->GetWidth() - 1, y) != std::nullopt || _board->GetData(0, y) != std::nullopt))
+		{
+			QMessageBox mb(QMessageBox::Warning, "Illegal drop", "Piece cannot be places on King file because another piece has been placed on the Rook file",
+				QMessageBox::Ok, this);
+			mb.exec();
+			return;
+		}
+	}
+	_board->SetData(x, y, Piece(newPiece, _currentPlayer));
+        const char sc = _board->GetStringCode(x, y)[0];
+	const std::shared_ptr<Engine> engine = _currentPlayer == White ? _blackEngine : _whiteEngine;
+	if (engine != nullptr && engine->IsActive() && _gameVariant != MusketeerChess)
+	{
+            if (engine->GetType() == USI)
+			engine->Move(sc, '*', _board->GetWidth() - x, y, ' ');
+		else
+			engine->Move(sc, '@', x, _board->GetHeight() - y, ' ');
+	}
+	EngineOutputHandler::AddMove(_board, _gameVariant, newPiece, sc, '*', x, y, ' ', ' ');
+	auto* store = dynamic_cast<PieceStorage*>(_board);
+	// A Kyoto coin is held under the face it was captured on; dropping the other face spends the same coin.
+	if (!store->RemoveCapturedPiece(newPiece, _currentPlayer) && _gameVariant == KyotoShogi)
+	{
+		store->RemoveCapturedPiece(KyotoFlip(newPiece), _currentPlayer);
+	}
+	if (_gameVariant == MusketeerChess)
+	{
+		if (_currentPlayer == White)
+		{
+			dynamic_cast<MusketeerChessBoard*>(_board)->WhitePiecesToPlace--;
+			if (dynamic_cast<MusketeerChessBoard*>(_board)->WhitePiecesToPlace >= 0)
+			{
+				if (_blackEngine != nullptr && _blackEngine->IsActive()) return;
+			}
+			_musketeerPiece = newPiece;
+		}
+		else
+		{
+			dynamic_cast<MusketeerChessBoard*>(_board)->BlackPiecesToPlace--;
+			if (dynamic_cast<MusketeerChessBoard*>(_board)->BlackPiecesToPlace >= 0)
+			{
+				if (_whiteEngine != nullptr && _whiteEngine->IsActive()) return;
+			}
+		}
+	}
+	FinishMove(x, y, true);
 }
