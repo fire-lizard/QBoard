@@ -143,6 +143,8 @@ private:
 	void PaintHand(QWidget* panel, PieceColour colour);
 	void HandClick(QWidget* panel, PieceColour colour, QMouseEvent* event);
 	void DropPiece(PieceType newPiece, int x, int y);
+	bool KingAttacked(Board* board) const;
+	void UpdateKingStatus();
 
 	Board *_board;
 	Board *_editorBoard = nullptr;
@@ -216,6 +218,14 @@ private:
 	QBrush _lightSquareColor = Qt::NoBrush;
 	QBrush _frozenColor = QColorConstants::Svg::lightsteelblue;
 	QBrush _lastMoveColor = QColorConstants::Svg::orangered;
+	QBrush _checkColor = QColorConstants::Svg::gold;
+	QBrush _checkmateColor = QColorConstants::Svg::crimson;
+	QBrush _stalemateColor = QColorConstants::Svg::mediumpurple;
+	// Side to move's king and the brush for its square (nullptr: not in check and has a move),
+	// recomputed only when _kingStatusKey (the position) changes.
+	std::string _kingStatusKey;
+	std::pair<int, int> _kingSquare = { -1, -1 };
+	const QBrush* _kingBrush = nullptr;
 
 public slots :
 
