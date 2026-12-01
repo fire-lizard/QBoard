@@ -31,6 +31,8 @@ void VBoard::paintEvent(QPaintEvent *)
 	const QSize s = this->size();
 	const int w = s.width() / _board->GetWidth();
 	const int h = s.height() / _board->GetHeight();
+	if (!_editorMode) UpdateKingStatus();
+	const QBrush* kingBrush = _editorMode ? nullptr : _kingBrush;
 	for (int i = 0; i < _board->GetWidth(); i++)
 	{
 		for (int j = 0; j < _board->GetHeight(); j++)
@@ -315,6 +317,22 @@ void VBoard::paintEvent(QPaintEvent *)
 				painter.drawEllipse(rect);
 				painter.setBrush(Qt::NoBrush);
 			}
+			// King in check, checkmate or stalemate
+			else if (kingBrush != nullptr && i == _kingSquare.first && j == _kingSquare.second)
+			{
+				painter.setBrush(*kingBrush);
+				if (_gameVariant != Xiangqi && _gameVariant != Janggi)
+				{
+					painter.drawRect(rect);
+				}
+				else
+				{
+					painter.setPen(Qt::NoPen);
+					painter.drawEllipse(rect);
+					painter.setPen(Qt::black);
+				}
+				painter.setBrush(Qt::NoBrush);
+			}
 			else
 			{
                 if (std::ranges::find(chessVariants, _gameVariant) != std::end(chessVariants) || _gameVariant == CourierChess ||
@@ -428,6 +446,66 @@ bool VBoard::CheckHandPiece()
 	_handPiece.reset();
 	repaint();
 	return false;
+}
+
+// Whether the side to move's king is attacked on `board` - a scratch copy, since GetAllMoves
+// overwrites the board's own move list. Same test CalculateCheck uses to filter moves.
+bool VBoard::KingAttacked(Board* board) const
+{
+	const auto [kx, ky] = board->GetPieceLocation(King, _currentPlayer);
+	if (kx < 0) return false;
+	if (_gameVariant == Xiangqi && dynamic_cast<XiangqiBoard*>(board)->AreTwoKingsLookingOnEachOther()) return true;
+	return board->IsSquareUnderAttack(kx, ky, _currentPlayer);
+}
+
+// Drops ignore their own restrictions (pawn ranks, nifu, pawn-drop mate), so a mate that
+// only an illegal drop would block shows as plain check. Thread DropPiece's rules through if that matters.
+void VBoard::UpdateKingStatus()
+{
+	std::string key = _board->GetFEN() + '|' + std::to_string(_gameVariant) + '|' + std::to_string(_currentPlayer);
+	for (const auto& [type, count] : HandTiles(_currentPlayer))
+		key += '|' + std::to_string(type) + 'x' + std::to_string(count);
+	if (key == _kingStatusKey) return;
+	_kingStatusKey = key;
+	_kingBrush = nullptr;
+
+	// The large shogi variants let the king be captured and may hold more than one royal.
+	static constexpr GameVariant noCheck[] = { ShoShogi, ChuShogi, DaiShogi, TenjikuShogi, DaiDaiShogi, MakaDaiDaiShogi, KoShogi, TaiShogi };
+	if (std::ranges::find(noCheck, _gameVariant) != std::end(noCheck)) return;
+	_kingSquare = _board->GetPieceLocation(King, _currentPlayer);
+	if (_kingSquare.first < 0) return;
+
+	Board* scratch = _board->Clone();
+	const bool inCheck = KingAttacked(scratch);
+	bool canMove = false;
+	for (const auto& [x, y, nx, ny] : scratch->GetAllMoves(_currentPlayer))
+	{
+		Board* trial = _board->Clone();
+		trial->GetMoves(trial->GetData(x, y), x, y);
+		trial->Move(x, y, nx, ny);
+		canMove = !KingAttacked(trial);
+		delete trial;
+		if (canMove) break;
+	}
+	for (const auto& [type, count] : HandTiles(_currentPlayer))
+	{
+		for (int x = 0; x < _board->GetWidth() && !canMove; x++)
+		{
+			for (int y = 0; y < _board->GetHeight() && !canMove; y++)
+			{
+				if (scratch->GetData(x, y) != std::nullopt) continue;
+				scratch->SetData(x, y, Piece(type, _currentPlayer));
+				canMove = !KingAttacked(scratch);
+				scratch->SetData(x, y, std::nullopt);
+			}
+		}
+	}
+	delete scratch;
+
+	if (inCheck)
+		_kingBrush = canMove ? &_checkColor : &_checkmateColor;
+	else if (!canMove && _gameVariant != Janggi) // Janggi may pass instead
+		_kingBrush = &_stalemateColor;
 }
 
 // One tile per piece type, in type order, with how many of it the side holds.
@@ -2639,6 +2717,9 @@ std::vector<std::pair<QString, QBrush*>> VBoard::ColorTable()
 		{ "AttackerColor", &_attackerColor },
 		{ "DefenderColor", &_defenderColor },
 		{ "LastMoveColor", &_lastMoveColor },
+		{ "CheckColor", &_checkColor },
+		{ "CheckmateColor", &_checkmateColor },
+		{ "StalemateColor", &_stalemateColor },
 		{ "FrozenColor", &_frozenColor },
 		{ "ThunderclapMoveColor", &_thunderclapMoveColor },
 		{ "HeavenlyTetrarchMoveColor", &_heavenlyTetrarchMoveColor },
