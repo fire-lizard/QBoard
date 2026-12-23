@@ -1,4 +1,5 @@
 #include "WbEngine.h"
+#include <QRegularExpression>
 
 WbEngine::WbEngine()
 {
@@ -37,9 +38,61 @@ void WbEngine::SetFEN(std::string fen)
 	_fen = std::move(fen);
 	if (_setboard)
 	{
-		WriteToProcess(QByteArray::fromStdString("setboard " + _fen + "\n"));
+		// Without "force" the engines disagree about what comes next: some start thinking at once, others
+		// wait for a "go" even after the next move. Now they all wait for the "go" that Move() or Send() gives.
+		WriteToProcess(QByteArray::fromStdString("force\nsetboard " + EngineLetters(_fen) + "\n"));
+		_forced = true;
 	}
 	_moves.clear();
+}
+
+// For an engine that names a two-sided coin by its front, with a plus for its back: QBoard's letters of the backs, and their fronts
+std::pair<QByteArray, QByteArray> WbEngine::Coins() const
+{
+	if (_variant == "micro_shogi" && (_shogivar || _sjaak)) return { "RLNAT", "GSPBB" };
+	if (_variant == "kyotoshogi" && _fairy) return { "RBTG", "PSLN" };
+	return {};
+}
+
+// A position the way this engine reads it, where that is not QBoard's own
+std::string WbEngine::EngineLetters(const std::string& fen) const
+{
+	// Nebiyu crashes, or takes the move number for the half-move clock, unless it gets both. QBoard writes both for chess only.
+	static const QRegularExpression oneNumber(R"(( [wb](?: -)*)(?: \d+)?\s*$)");
+	if (_nebiyu) return QString::fromStdString(fen).replace(oneNumber, "\\1 0 1").toStdString();
+	const bool yari = _variant == "yarishogi" && !_shogivar;
+	const auto [backs, fronts] = Coins();
+	if (!yari && backs.isEmpty()) return fen;
+	const size_t end = std::min(fen.find(' '), fen.size());
+	std::string result;
+	bool inHand = false;
+	for (const char c : fen.substr(0, end))
+	{
+		if (c == '[') inHand = true;
+		if (yari) // only svengine calls the Yari rook "Y"
+		{
+			result.push_back(c == 'Y' ? 'R' : c == 'y' ? 'r' : c);
+			continue;
+		}
+		if (inHand && c == '+') continue;
+		if (!std::isalpha(static_cast<unsigned char>(c)))
+		{
+			result.push_back(c);
+			continue;
+		}
+		const char lowerCase = c & 0x20;
+		const char upper = c & ~0x20;
+		const qsizetype back = backs.indexOf(upper);
+		const char front = back != -1 ? fronts[back] : upper;
+		if (!inHand && back != -1) result.push_back('+');
+		result.push_back(front | lowerCase);
+		// In Micro svengine only drops the faces it is told of, and takes both off once one of them is used
+		if (const qsizetype face = inHand && _shogivar ? QByteArray("GSPB").indexOf(front) : -1; face != -1)
+		{
+			result.push_back("RLNA"[face] | lowerCase);
+		}
+	}
+	return result + fen.substr(end);
 }
 
 void WbEngine::Edit(const Board* board) const
@@ -77,6 +130,8 @@ void WbEngine::Edit(const Board* board) const
 void WbEngine::StartGame(QString variant)
 {
 	_moves.clear();
+	_variant = variant;
+	_forced = false;
     WriteToProcess("xboard\n");
     WriteToProcess("protover 2\n");
 	WriteToProcess("new\n");
@@ -106,24 +161,35 @@ void WbEngine::Move()
 {
 	_textEdit->setText("");
 	WriteToProcess("go\n");
+	_forced = false;
+}
+
+void WbEngine::Move(QByteArray moveStr)
+{
+	Send(AddMove(std::move(moveStr)));
+}
+
+// Pass on the opponent's move, for the engine to answer
+void WbEngine::Send(const QByteArray& move)
+{
+	_textEdit->setText("");
+	WriteToProcess(move + (_forced ? "\ngo\n" : "\n"));
+	_forced = false;
 }
 
 void WbEngine::Move(signed char x1, signed char y1, signed char x2, signed char y2, char promotion)
 {
-	_textEdit->setText("");
-    WriteToProcess(AddMove(x1, y1, x2, y2, promotion) + "\n");
+	Send(AddMove(x1, y1, x2, y2, promotion));
 }
 
 void WbEngine::DoubleMove(signed char x1, signed char y1, signed char x2, signed char y2, signed char x3, signed char y3)
 {
-	_textEdit->setText("");
-    WriteToProcess(AddMove(x1, y1, x2, y2, x3, y3) + "\n");
+	Send(AddMove(x1, y1, x2, y2, x3, y3));
 }
 
 void WbEngine::TripleMove(signed char x1, signed char y1, signed char x2, signed char y2, signed char x3, signed char y3, signed char x4, signed char y4)
 {
-	_textEdit->setText("");
-    WriteToProcess(AddMove(x1, y1, x2, y2, x3, y3, x4, y4) + "\n");
+	Send(AddMove(x1, y1, x2, y2, x3, y3, x4, y4));
 }
 
 void WbEngine::SendString(const QByteArray& str) const
@@ -150,6 +216,13 @@ QByteArray WbEngine::AddMove(signed char x1, signed char y1, signed char x2, sig
 	}
 	if (y1 == '@')
 	{
+		// Only svengine drops a back by its own letter, the others want "+S@" for Micro's lance
+		const auto [backs, fronts] = Coins();
+		if (const qsizetype back = _shogivar ? -1 : backs.indexOf(x1); back != -1)
+		{
+			moveStr.push_back('+');
+			x1 = fronts[back];
+		}
 		moveStr.push_back(x1);
 		moveStr.push_back(y1);
 		moveStr.push_back(static_cast<char>(x2 + 97));
@@ -180,7 +253,7 @@ QByteArray WbEngine::AddMove(signed char x1, signed char y1, signed char x2, sig
 	}
     if (promotion == 'n' || promotion == 'b' || promotion == 'r' || promotion == 'q' ||
 		promotion == 'j' || promotion == 'f' || promotion == 'a' || promotion == 'c' ||
-		promotion == 'w' || promotion == 'm' || promotion == 'M' || promotion == '+' ||
+		promotion == 'w' || promotion == 'm' || promotion == 'M' || promotion == '+' || promotion == '-' ||
 		promotion == 'd' || promotion == 'e' || promotion == 'h' || promotion == 'l' ||
 		promotion == 's' || promotion == 'u')
 	{
@@ -294,6 +367,10 @@ void WbEngine::SetOption(const std::string& name, bool value)
 	if (name == "setboard") _setboard = value;
 	if (name == "memory") _memory = value;
 	if (name == "usermove") _usermove = value;
+	if (name == "shogivar") _shogivar = value;
+	if (name == "sjaak") _sjaak = value;
+	if (name == "fairy") _fairy = value;
+	if (name == "nebiyu") _nebiyu = value;
 }
 
 bool WbEngine::GetOption(const std::string& name) const
@@ -301,5 +378,9 @@ bool WbEngine::GetOption(const std::string& name) const
 	if (name == "setboard") return _setboard;
 	if (name == "memory") return _memory;
 	if (name == "usermove") return _usermove;
+	if (name == "shogivar") return _shogivar;
+	if (name == "sjaak") return _sjaak;
+	if (name == "fairy") return _fairy;
+	if (name == "nebiyu") return _nebiyu;
 	return false;
 }

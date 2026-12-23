@@ -52,7 +52,8 @@ Board* MicroShogiBoard::Clone()
 
 std::string MicroShogiBoard::GetStringCode(int x, int y) const
 {
-    return ShogiBoard::GetStringCode(x, y);
+    if (GetData(x, y) != std::nullopt && GetData(x, y)->Type == Tokin) return "+B";
+    return KyotoShogiBoard::GetStringCode(x, y);
 }
 
 bool MicroShogiBoard::Move(int oldX, int oldY, int newX, int newY, bool cl)
@@ -66,40 +67,36 @@ bool MicroShogiBoard::Move(int oldX, int oldY, int newX, int newY, bool cl)
     return result;
 }
 
+PieceType MicroFlip(PieceType pieceType)
+{
+    switch (pieceType)
+    {
+    case Rook:
+        return Gold;
+    case Gold:
+        return Rook;
+    case Bishop:
+        return Tokin;
+    case Tokin:
+        return Bishop;
+    case Lance:
+        return Silver;
+    case Silver:
+        return Lance;
+    case Knight:
+        return Pawn;
+    case Pawn:
+        return Knight;
+    default:
+        return None;
+    }
+}
+
 void MicroShogiBoard::Promote(int x, int y, PieceType pt)
 {
     if (GetData(x, y) != std::nullopt)
     {
-        PieceType pieceType = None;
-        switch (_data[x][y]->Type)
-        {
-        case Rook:
-            pieceType = Gold;
-            break;
-        case Bishop:
-            pieceType = Tokin;
-            break;
-        case Tokin:
-            pieceType = Bishop;
-            break;
-        case Lance:
-            pieceType = Silver;
-            break;
-        case Silver:
-            pieceType = Lance;
-            break;
-        case Knight:
-            pieceType = Pawn;
-            break;
-        case Gold:
-            pieceType = Rook;
-            break;
-        case Pawn:
-            pieceType = Knight;
-            break;
-        default:
-            break;
-        }
+        const PieceType pieceType = MicroFlip(_data[x][y]->Type);
         if (pieceType != None)
         {
             _data[x][y]->Type = pieceType;

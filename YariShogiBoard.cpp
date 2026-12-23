@@ -164,3 +164,21 @@ void YariShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y)
         break;
     }
 }
+
+// A promoted piece is written as the piece it was: a position read back has to know what it is once captured.
+std::string YariShogiBoard::GetStringCode(int x, int y) const
+{
+    const std::optional<Piece> piece = GetData(x, y);
+    if (piece == std::nullopt) return "";
+    switch (piece->Type)
+    {
+    case YariGold:
+        return piece->BaseType == YariKnight ? "+N" : "+B";
+    case YariSilver:
+        return "+P";
+    case Rook:
+        return "+Y";
+    default:
+        return ShogiBoard::GetStringCode(x, y);
+    }
+}

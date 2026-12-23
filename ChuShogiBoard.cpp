@@ -121,7 +121,7 @@ bool ChuShogiBoard::Move(int oldX, int oldY, int newX, int newY, bool cl)
 	// Lion capture rule #2
 	const std::optional<Piece> ap = GetData(oldX, oldY);
 	const std::optional<Piece> dp = GetData(newX, newY);
-	if (_wasLionCapturedByNonLion)
+	if (_restrictsLionCapture && _wasLionCapturedByNonLion)
 	{
         if (ap != std::nullopt && ap->Type != Lion && dp != std::nullopt && dp->Type == Lion)
 		{
@@ -503,7 +503,7 @@ bool ChuShogiBoard::DoubleMove(int x1, int y1, int x2, int y2, int x3, int y3)
 	if (x1 == x3 && y1 == y3 || std::ranges::any_of(_moves, [=](std::pair<int, int> t) {return t.first == x3 && t.second == y3;}))
 	{
 		// Lion capture rule #1
-        if ((abs(x1 - x3) == 2 || abs(y1 - y3) == 2) && GetData(x3, y3) != std::nullopt && GetData(x3, y3)->Type == Lion)
+        if (_restrictsLionCapture && (abs(x1 - x3) == 2 || abs(y1 - y3) == 2) && GetData(x3, y3) != std::nullopt && GetData(x3, y3)->Type == Lion)
 		{
 			const std::vector<std::pair<int, int>> lionDefenders = GetDefenders(x3, y3);
 			if (!lionDefenders.empty())

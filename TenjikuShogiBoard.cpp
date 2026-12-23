@@ -187,6 +187,20 @@ bool TenjikuShogiBoard::Move(int oldX, int oldY, int newX, int newY, bool cl)
 	return DaiShogiBoard::Move(oldX, oldY, newX, newY, cl);
 }
 
+// A piece that ends a two-step move next to an enemy Fire Demon is burnt like any other. Returning to its own square is not a move there.
+bool TenjikuShogiBoard::DoubleMove(int x1, int y1, int x2, int y2, int x3, int y3)
+{
+	const std::optional<Piece> piece = GetData(x1, y1);
+	if (!DaiShogiBoard::DoubleMove(x1, y1, x2, y2, x3, y3)) return false;
+	if (x1 == x3 && y1 == y3) return true;
+	const auto pieces = GetEnemyPiecesAround(x3, y3, piece->Colour);
+	if (std::ranges::any_of(pieces, [this](std::pair<int, int> t) { return GetData(t.first, t.second)->Type == FireDemon; }))
+	{
+		SetData(x3, y3, std::nullopt);
+	}
+	return true;
+}
+
 void TenjikuShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y)
 {
 	_moves.clear();
@@ -199,8 +213,6 @@ void TenjikuShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y
 		CheckJump(piece, x, y, NorthEast);
 
 		GetPossibleMoves(x, y);
-
-		CheckNullMove(x, y);
 		break;
 	case FireDemon:
 		CheckDirection(piece, x, y, East);
@@ -211,8 +223,6 @@ void TenjikuShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y
 		CheckDirection(piece, x, y, SouthWest);
 
 		GetPossibleMoves(x, y);
-
-		CheckNullMove(x, y);
 		break;
 	case HeavenlyTetrarch:
 		CheckIgui(piece, x + 1, y + 1);
@@ -223,8 +233,6 @@ void TenjikuShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y
 		CheckIgui(piece, x - 1, y + 1);
 		CheckIgui(piece, x - 1, y);
 		CheckIgui(piece, x - 1, y - 1);
-
-		CheckNullMove(x, y);
 
 		CheckDirection(piece, x + 1, y + 1, NorthEast);
 		CheckDirection(piece, x + 1, y - 1, SouthEast);
@@ -371,15 +379,10 @@ void TenjikuShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, int y
 		CheckMove(piece, x - 1, y + 1);
 		CheckMove(piece, x - 1, y - 1);
 
-		CheckMove(piece, x + 2, y + 2);
 		CheckMove(piece, x + 2, y);
-		CheckMove(piece, x + 2, y - 2);
 		CheckMove(piece, x, y + 2);
-
 		CheckMove(piece, x, y - 2);
-		CheckMove(piece, x - 2, y + 2);
 		CheckMove(piece, x - 2, y);
-		CheckMove(piece, x - 2, y - 2);
 
 		CheckDirection(piece, x, y, West);
 		CheckDirection(piece, x, y, East);

@@ -1,6 +1,8 @@
 #pragma once
 #include "KyotoShogiBoard.h"
 
+PieceType MicroFlip(PieceType pieceType);
+
 class MicroShogiBoard : public KyotoShogiBoard
 {
 public:
@@ -10,7 +12,7 @@ public:
     Board* Clone() override;
     bool Move(int oldX, int oldY, int newX, int newY, bool cl = true) override;
     void Promote(int x, int y, PieceType pt = None) override;
-    // Micro Shogi has its own coins and its own engines: it keeps the "+P" tokin, not Kyoto's "T".
+    // Micro Shogi has its own coins and its own engines: its tokin is the back of the bishop, "+B", not Kyoto's "T".
     std::string GetStringCode(int x, int y) const override;
 
 private:

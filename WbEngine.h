@@ -14,6 +14,7 @@ public:
 	EngineProtocol GetType() override;
 	void StartGame(QString variant = "") override;
 	void Move() override;
+	void Move(QByteArray moveStr) override;
 	void Move(signed char x1, signed char y1, signed char x2, signed char y2, char promotion = ' ') override;
 	void DoubleMove(signed char x1, signed char y1, signed char x2, signed char y2, signed char x3, signed char y3);
 	void TripleMove(signed char x1, signed char y1, signed char x2, signed char y2, signed char x3, signed char y3, signed char x4, signed char y4);
@@ -27,8 +28,18 @@ public:
 	void Edit(const Board* board) const;
 
 private:
+	std::pair<QByteArray, QByteArray> Coins() const;
+	std::string EngineLetters(const std::string& fen) const;
+	void Send(const QByteArray& move);
+
 	bool _memory = false;
     int _memorySize = 32;
 	bool _usermove = false;
 	bool _setboard = false;
+	bool _shogivar = false;
+	bool _sjaak = false;
+	bool _fairy = false;
+	bool _nebiyu = false;
+	bool _forced = false;
+	QString _variant;
 };

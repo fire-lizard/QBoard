@@ -30,7 +30,7 @@ bool EngineOutputHandler::IsLionMove(const std::optional<Piece>& piece, int x1, 
 				return true;
 			}
 		}
-        else if (piece->Type == FreeEagle || piece->Type == WingedTiger)
+        else if (piece->Type == WingedTiger)
 		{
 			if (abs(x1 - x2) == 1 && abs(y1 - y2) == 1 || abs(x1 - x2) == 2 && abs(y1 - y2) == 2 ||
 				abs(x1 - x2) == 2 && abs(y1 - y2) == 0 || abs(x1 - x2) == 0 && abs(y1 - y2) == 2)
@@ -320,7 +320,7 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
     {
         static const QString _mcre = R"(^move ([a-h])([1-8])([a-h])([1-8])([nbrqlcudmaehfs])?)";
         static const QString _stre = R"(^move ([RNSFKa-h])(\@|[1-8])([a-h])([1-8])(f)?)";
-        static const QString _sgre = R"(^move ([RBGSNLPFCWKHDYa-i])(@|[1-9])([a-i])([1-9])(\+)?)";
+        static const QString _sgre = R"(^move \+?([RBGSNLPFCWKHDYTAa-i])(@|[1-9])([a-i])([1-9])(\+)?)";
         static const QString _xbre = R"(^move ([a-i])([0-9])([a-i])([0-9])([+nbrqfjacwmM])?)";
         static const QString _chre = R"(^move ([PNBRQa-h])(@|[1-8])([a-h])([1-8])([nbrq])?)";
         static const QString _ulre = R"(^move ([0a-h])(@|[1-8])([a-h])([1-8]))"; // "0@e4" is a frozen piece leaving the board
@@ -364,6 +364,17 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
             result.push_back(secondLetter[0].toLatin1());
             result.push_back(secondDigit[0].toLatin1());
             if (!promotionChar.isEmpty()) result.push_back(promotionChar[0].toLatin1());
+            // Fairy-Stockfish drops the back of a Kyoto coin as "+L@b3": the tokin here
+            if (gameVariant == KyotoShogi && match.captured(0).startsWith("move +"))
+            {
+                if (const qsizetype face = QByteArray("PSLN").indexOf(result[0]); face != -1) result[0] = "RBTG"[face];
+            }
+            // SjaakII drops the back of a Micro coin as "S@b3+": give it the letter of that face, the lance's here
+            if (gameVariant == MicroShogi && result.size() == 5 && result[1] == '@')
+            {
+                if (const qsizetype face = QByteArray("GSPB").indexOf(result[0]); face != -1) result[0] = "RLNA"[face];
+                result.chop(1);
+            }
         }
     }
     // Nebiyu says "0@e4" for a piece leaving the board but only takes it with the piece's own letter
@@ -478,6 +489,17 @@ int EngineOutputHandler::EngineRank(GameVariant gameVariant, int height, int y)
         ? height - y - 1 : height - y;
 }
 
+// Every move turns a Kyoto coin over. Most engines want a plus for that, Fairy-Stockfish a minus when the front comes back up.
+char EngineOutputHandler::PromotionFor(const std::shared_ptr<Engine>& engine, const Board* board, GameVariant gameVariant, int x, int y, char promotion)
+{
+	if (gameVariant != KyotoShogi) return promotion;
+	const PieceType now = PieceTypeAt(board, x, y);
+	if (now == King) return ' ';
+	const auto wb = std::dynamic_pointer_cast<WbEngine>(engine);
+	const bool front = now == Pawn || now == Silver || now == Lance || now == Knight;
+	return front && wb != nullptr && wb->GetOption("fairy") ? '-' : '+';
+}
+
 // Hand the move the engine on turn just made to its opponent. The two colours had a copy each of
 // this, and only the engine pointer differed. `castling` is what CastlingToMove read off the board
 // before ReadStandardOutput moved the king, and is only looked at for an "O-O" reply. False means
@@ -503,9 +525,10 @@ bool EngineOutputHandler::RelayMove(const std::shared_ptr<Engine>& to, const QBy
 	{
 		const Move m = ByteArrayToMove(moveArray, to->GetType(), board->GetWidth(), board->GetHeight());
 		QByteArray convertedMoveArray = MoveToByteArray(m, to->GetType(), board->GetWidth(), board->GetHeight());
-		to->Move(moveArray[1] == '*' || moveArray[1] == '@' ? moveArray[0] : convertedMoveArray[0],
-		         moveArray[1] == '*' || moveArray[1] == '@' ? moveArray[1] : convertedMoveArray[1],
-		         convertedMoveArray[2], convertedMoveArray[3], moveArray.size() > 4 ? moveArray[4] : ' ');
+		const bool drop = moveArray[1] == '*' || moveArray[1] == '@';
+		const char promotion = moveArray.size() > 4 ? moveArray[4] : ' ';
+		to->Move(drop ? moveArray[0] : convertedMoveArray[0], drop ? moveArray[1] : convertedMoveArray[1],
+		         convertedMoveArray[2], convertedMoveArray[3], drop ? promotion : PromotionFor(to, board, gameVariant, m.x2, m.y2, promotion));
 	}
 	else if (moveArray.size() < 12)
 	{
@@ -627,6 +650,10 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
 		if (buf.contains("setboard=1")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("setboard", true);
 		if (buf.contains("memory=0")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("memory", false);
 		if (buf.contains("memory=1")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("memory", true);
+		if (buf.contains("myname=\"ShogiVar")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("shogivar", true); // svengine
+		if (buf.contains("myname=\"Sjaak")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("sjaak", true);
+		if (buf.contains("myname=\"Fairy-Stockfish")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("fairy", true);
+		if (buf.contains("myname=\"Nebiyu")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("nebiyu", true);
 		if (buf.contains("usermove=0")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("usermove", false);
 		if (buf.contains("usermove=1")) std::dynamic_pointer_cast<WbEngine>(engine)->SetOption("usermove", true);
 	}
@@ -1309,6 +1336,7 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
                 // Kyoto's tokin. Without it the drop landed a typeless, imageless piece on the
                 // square and the board never matched the engine's again.
                 case 'T':
+                case 'A': // Micro's
                     newPiece = Tokin;
                     break;
                 case 'P':
@@ -1321,12 +1349,12 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
             }
             board->SetData(x2, y2, Piece(newPiece, currentPlayer));
             // The drop does not go through Board::Move, so nothing else takes the piece out of the
-            // engine's hand - and the hand QBoard shows for it would only ever grow. A Kyoto coin is
-            // held under whichever face it was captured on, which need not be the face dropped.
+            // engine's hand - and the hand QBoard shows for it would only ever grow. A Kyoto or Micro
+            // coin is held under one face, which need not be the face dropped.
             if (auto* store = dynamic_cast<PieceStorage*>(board);
-                store != nullptr && !store->RemoveCapturedPiece(newPiece, currentPlayer) && gameVariant == KyotoShogi)
+                store != nullptr && !store->RemoveCapturedPiece(newPiece, currentPlayer))
             {
-                store->RemoveCapturedPiece(KyotoFlip(newPiece), currentPlayer);
+                store->RemoveCapturedPiece(OtherFace(gameVariant, newPiece), currentPlayer);
             }
             AddMove(board, gameVariant, PieceTypeAt(board, x2, y2), moveArray[0], moveArray[1], x2, y2, ' ', ' ');
             if (engine->GetType() == USI)
@@ -1342,7 +1370,6 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
 		{
             const bool isPromoted = moveArray[ms - 1] == '+';
 			board->GetMoves(board->GetData(x1, y1), x1, y1);
-            auto destPiece = board->GetData(x2, y2);
 			board->Move(x1, y1, x2, y2, false);
             if (board->GetData(x2, y2) != std::nullopt)
             {
@@ -1356,13 +1383,20 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
             {
                 engine->AddMove(x1, board->GetHeight() - y1, x2, board->GetHeight() - y2, isPromoted ? moveArray[ms - 1] : ' ');
             }
-			if (isPromoted || gameVariant == KyotoShogi || (gameVariant == MicroShogi && destPiece != std::nullopt))
+			// A Micro piece that captures has been turned over by MicroShogiBoard::Move
+			if (gameVariant != MicroShogi && (isPromoted || gameVariant == KyotoShogi))
 			{
                 board->Promote(x2, y2);
             }
         }
 	}
 	if (gameVariant == UltimaChess) FollowSetup(board, buf, gameVariant);
+}
+
+// What is on the back of a piece in the variants where a piece in hand may be dropped either way up.
+PieceType EngineOutputHandler::OtherFace(GameVariant gameVariant, PieceType pieceType)
+{
+	return gameVariant == KyotoShogi ? KyotoFlip(pieceType) : gameVariant == MicroShogi ? MicroFlip(pieceType) : None;
 }
 
 int EngineOutputHandler::GetEnPassantRank(GameVariant gameVariant, PieceColour pieceColour, const char y)
@@ -1525,7 +1559,8 @@ QString EngineOutputHandler::GetFenFromBoard(Board* board, GameVariant gameVaria
 	// handed over with setboard arrived with the right pieces on the board and an empty hand.
 	if (gameVariant == Sittuyin || gameVariant == MusketeerChess || gameVariant == SeirawanChess || HasHoldingsField(gameVariant))
 	{
-		const auto pieceCodes = StringManager::GetOrderData(gameVariant).first;
+		auto pieceCodes = StringManager::GetOrderData(gameVariant).first;
+		if (gameVariant == MicroShogi) pieceCodes[Tokin] = "A"; // the letter it is dropped with
 		auto* stb = dynamic_cast<PieceStorage*>(board);
 		QString cpStr;
 		if (stb != nullptr)
@@ -1650,7 +1685,7 @@ QString EngineOutputHandler::SetFenToBoard(Board* board, const QByteArray& str, 
 				return "Incorrent FEN string length for this game";
 			}
 			board->SetData(i, j, std::make_optional<Piece>(pieceType, c >= 'a' && c <= 'z' ? Black : White));
-            if (promo == "+" && gameVariant != MicroShogi && gameVariant != KyotoShogi)
+            if (promo == "+" && gameVariant != KyotoShogi)
             {
                 board->Promote(i, j);
             }
@@ -1687,7 +1722,7 @@ QString EngineOutputHandler::SetFenToBoard(Board* board, const QByteArray& str, 
 	if (PieceStorage* cps = hasPieces ? dynamic_cast<PieceStorage*>(board) : nullptr; cps != nullptr)
 	{
 		const QString held = !bracketed.isEmpty() ? bracketed
-			: HasHoldingsField(gameVariant) && parts.size() >= 3 ? parts[2] : QString();
+			: HasHoldingsField(gameVariant) && gameVariant != CrazyHouse && parts.size() >= 3 ? parts[2] : QString(); // Crazyhouse has castling rights there
 		cps->ClearCapturedPieces();
 		int c = 0;   // 0 = no count prefix seen; Wa can hold more than 9 of a piece ("11P")
 		for (k = 0; k < held.size(); k++)
@@ -1731,8 +1766,8 @@ bool EngineOutputHandler::IsInsidePromotionZone(GameVariant gameVariant, PieceCo
 	}
 	if (gameVariant == JudkinShogi)
 	{
-		if ((y == 5 && pieceColour == Black) ||
-			(y == 0 && pieceColour == White))
+		if ((y >= 4 && pieceColour == Black) ||
+			(y <= 1 && pieceColour == White))
 		{
 			return true;
 		}
@@ -1812,10 +1847,10 @@ bool EngineOutputHandler::IsInsidePromotionZone(GameVariant gameVariant, PieceCo
 	return false;
 }
 
-// Which piece types have a promotion at all. Chu, Dai and Tenjiku also let a piece that is already
-// standing inside the zone promote when it captures, and that second path (VBoard::CheckPromotion)
-// never asked this question - which is how a Vice General, a piece with no promotion of its own, was
-// offered one and svengine came back "cannot promote on this move so remove the +: a12e16+".
+// Which piece types have a promotion at all; when they may take it is up to CanBePromoted and
+// VBoard::CheckPromotion. Chu's way of promoting inside the zone once never asked this question -
+// which is how a Vice General, a piece with no promotion of its own, was offered one and svengine
+// came back "cannot promote on this move so remove the +: a12e16+".
 // The Tenjiku list is svengine's own promotion table, Data/Tenjiku.dat: those seven promote to
 // nothing, while the Free King promotes to the Free Eagle and the Lion to the Lion Hawk - both of
 // which used to be listed here, copied across from Chu where they really are the top of the ladder.
@@ -1875,7 +1910,7 @@ bool EngineOutputHandler::CanBePromoted(const std::optional<Piece>& piece, GameV
 		}
         if ((gameVariant == ChuShogi || gameVariant == DaiShogi || gameVariant == TenjikuShogi) && HasPromotion(piece, gameVariant))
 		{
-            return !IsInsidePromotionZone(gameVariant, piece->Colour, oldY) && IsInsidePromotionZone(gameVariant, piece->Colour, newY);
+            return IsInsidePromotionZone(gameVariant, piece->Colour, oldY) || IsInsidePromotionZone(gameVariant, piece->Colour, newY);
 		}
         if (gameVariant == KoShogi && !piece->IsPromoted && piece->Type != King &&
             piece->Type != Lion && piece->Type != Bishop)

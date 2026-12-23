@@ -103,7 +103,7 @@ inline GameVariant chessVariants[] = { Chess, CapablancaChess, GothicChess, Janu
 inline GameVariant shogiVariants[] = { MicroShogi, KyotoShogi, Shogi, MiniShogi, JudkinShogi, WhaleShogi, ToriShogi, EuroShogi, YariShogi, HeianShogi,
                                        ChuShogi, HeianDaiShogi, DaiShogi, ShoShogi, CrazyWa, TenjikuShogi, DaiDaiShogi, MakaDaiDaiShogi, KoShogi, TaiShogi };
 
-inline PieceType lionPieces[] = { Lion, Eagle, Falcon, LionHawk, FreeEagle, LionDog, TeachingKing, BuddhistSpirit,
+inline PieceType lionPieces[] = { Lion, Eagle, Falcon, LionHawk, LionDog, TeachingKing, BuddhistSpirit,
 								  FuriousFiend, RoamingAssault, RisingDragon, WingedTiger, FlyingHawk,
 								  Thunderclap, KnightCaptain, WingedHorse, ExtensiveFog, HolyLight, DoubleKylin, DoublePhoenix };
 

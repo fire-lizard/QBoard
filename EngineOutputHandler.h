@@ -9,7 +9,7 @@
 #include "MakrukBoard.h"
 #include "SittuyinBoard.h"
 #include "TenjikuShogiBoard.h"
-#include "KyotoShogiBoard.h"
+#include "MicroShogiBoard.h"
 #include "SeirawanChessBoard.h"
 
 struct Move
@@ -41,6 +41,7 @@ public:
 	static bool IsLionMove(const std::optional<Piece>& piece, int x1, int y1, int x2, int y2);
     static void RollbackIllegalMove(GameVariant gameVariant, Board *board, std::vector<BoardSnapshot>& history);
 	static void RemoveMove(std::vector<std::pair<int, int>>& moves, int x, int y);
+	static PieceType OtherFace(GameVariant gameVariant, PieceType pieceType);
 	static int  GetEnPassantRank(GameVariant gameVariant, PieceColour pieceColour, char y);
 	static char ChessPieceChar(PieceType chessPiece);
 	static char MusketeerPieceChar(PieceType musketeerPiece);
@@ -53,6 +54,7 @@ public:
 		int x1, int y1, int x2, int y2);
 	static void PromoteIfUnmarked(Board* board, GameVariant gameVariant, int x2, int y2);
 	static bool HasPromotion(const std::optional<Piece>& piece, GameVariant gameVariant);
+	static char PromotionFor(const std::shared_ptr<Engine>& engine, const Board* board, GameVariant gameVariant, int x, int y, char promotion);
 	static bool RelayMove(const std::shared_ptr<Engine>& to, const QByteArray& moveArray, const Move& castling,
 		const Board* board, GameVariant gameVariant);
 	static std::pair<int, int> CastlingTargets(GameVariant gameVariant, int kingX, int rookX);

@@ -7,6 +7,7 @@ public:
 	~AtomicChessBoard() override;
 	void Initialize() override;
 	Board* Clone() override;
+	void GetMoves(const std::optional<Piece>& piece, int x, int y) override;
 	bool Move(int oldX, int oldY, int newX, int newY, bool cl = true) override;
 
 private:

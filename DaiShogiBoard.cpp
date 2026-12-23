@@ -4,6 +4,7 @@ DaiShogiBoard::DaiShogiBoard()
 {
 	_width = 15;
 	_height = 15;
+	_restrictsLionCapture = false;
 	DaiShogiBoard::Initialize();
 }
 

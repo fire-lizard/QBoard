@@ -361,6 +361,10 @@ void AnalysisDialog::HandleLine(const QByteArray& line)
 		auto* wb = dynamic_cast<WbEngine*>(_engine.get());
 		if (line.contains("setboard=1")) wb->SetOption("setboard", true);
 		if (line.contains("setboard=0")) wb->SetOption("setboard", false);
+		if (line.contains("myname=\"ShogiVar")) wb->SetOption("shogivar", true); // see WbEngine::EngineLetters
+		if (line.contains("myname=\"Sjaak")) wb->SetOption("sjaak", true);
+		if (line.contains("myname=\"Fairy-Stockfish")) wb->SetOption("fairy", true);
+		if (line.contains("myname=\"Nebiyu")) wb->SetOption("nebiyu", true);
 		if (line.contains("analyze=0")) _useGo = true;
 		if (line.contains("ping=1")) _ping = true;
 		if (line.contains("done=0") && _startTimer.isActive()) _startTimer.start(10000); // more features to come

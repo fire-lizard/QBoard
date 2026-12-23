@@ -1155,6 +1155,11 @@ PieceType StringManager::StringCode2PieceType(GameVariant gameVariant, const std
         // The tokin is "T" here, not the "+P" of the table below - see KyotoShogiBoard::GetStringCode.
         if (stringCode == "T") return Tokin;
     }
+    if (gameVariant == MicroShogi)
+    {
+        // "+B" on the board, "A" in hand and in a drop; QBoard itself used to write "T" for the hand.
+        if (stringCode == "A" || stringCode == "T") return Tokin;
+    }
     if (gameVariant == Sittuyin)
     {
         if (stringCode == "S") return Bishop;
@@ -1789,9 +1794,9 @@ std::pair<std::unordered_map<PieceType, std::string>, std::vector<PieceType>> St
     }, { Falcon, Crane, Pheasant, LeftQuail, RightQuail, Pawn } };
     case YariShogi:
         return { {
-        {YariKnight, "R"},
-        {YariRook, "B"},
-        {YariBishop, "L"},
+        {YariKnight, "N"},
+        {YariRook, "Y"},
+        {YariBishop, "B"},
         {Pawn, "P"}
     }, { YariKnight, YariRook, YariBishop, Pawn } };
     case CrazyWa:

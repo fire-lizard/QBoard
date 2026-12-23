@@ -426,28 +426,7 @@ void MainWindow::on_actionOpen_triggered()
         if (parts.contains("w")) this->ui->vboard->SetCurrentPlayer(White);
         else if (parts.contains("b")) this->ui->vboard->SetCurrentPlayer(Black);
         this->ui->vboard->ResetHistory(this->ui->vboard->GetCurrentPlayer());
-		if (_blackEngine != nullptr && _blackEngine->IsActive())
-		{
-			if (_blackEngine->GetType() == XBoard && !std::dynamic_pointer_cast<WbEngine>(_blackEngine)->GetOption("setboard"))
-			{
-				std::dynamic_pointer_cast<WbEngine>(_blackEngine)->Edit(ui->vboard->GetBoard());
-			}
-			else
-			{
-				_blackEngine->SetFEN(str.toStdString());
-			}
-		}
-		if (_whiteEngine != nullptr && _whiteEngine->IsActive())
-		{
-			if (_whiteEngine->GetType() == XBoard && !std::dynamic_pointer_cast<WbEngine>(_whiteEngine)->GetOption("setboard"))
-			{
-				std::dynamic_pointer_cast<WbEngine>(_whiteEngine)->Edit(ui->vboard->GetBoard());
-			}
-			else
-			{
-				_whiteEngine->SetFEN(str.toStdString());
-			}
-		}
+		this->ui->vboard->GivePosition(str.toStdString());
     }
 }
 

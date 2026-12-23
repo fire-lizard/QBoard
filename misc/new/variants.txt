@@ -1329,13 +1329,13 @@ Symbol: "+P", "+P,+p"
 Value: 375
 
 Piece: YariGoldKnight
-Move: aleap (0,1)|(1,1)|(-1,1)|(0,1)|(0,-1)
+Move: aleap (0,1)|(1,1)|(-1,1)|(1,0)|(-1,0)
 Move: step 9S
 Symbol: "+N", "+N,+n"
 Value: 425
 
 Piece: YariGoldBishop
-Move: aleap (0,1)|(1,1)|(-1,1)|(0,1)|(0,-1)
+Move: aleap (0,1)|(1,1)|(-1,1)|(1,0)|(-1,0)
 Move: step 9S
 Symbol: "+B", "+B,+b"
 Value: 425
@@ -3395,8 +3395,26 @@ Promotion: all, all, "+"
 Optional promotion: empty, empty
 Flags: drop_dead
 
+Piece: Silver general
+Symbol: "S", "S,s"
+Move: aleap (0,1)|(1,1)|(1,-1)|(-1,-1)|(-1,1)
+Promotion: all, all, "+"
+Optional promotion: empty, empty
+
+Piece: Bishop
+Symbol: "B", "B,b"
+Move: slide (D,A)
+Promotion: all, all, "+"
+Optional promotion: empty, empty
+
+Piece: Gold general
+Symbol: "G", "G,g"
+Move: aleap (1,0)|(-1,0)|(0,1)|(0,-1)|(1,1)|(-1,1)
+Promotion: all, all, "+"
+Optional promotion: empty, empty
+
 Piece: Rook 
-Symbol: "+G", "+G,+G" 
+Symbol: "+G", "+G,+g" 
 Move: slide (H,V) 
 Promotion: all, all, "G" 
 Demotion: "G" 
@@ -3416,24 +3434,6 @@ Promotion: all, all, "S"
 Demotion: "S"
 Optional promotion: empty, empty
 Flags: drop_dead
-
-Piece: Silver general
-Symbol: "S", "S,s"
-Move: aleap (0,1)|(1,1)|(1,-1)|(-1,-1)|(-1,1)
-Promotion: all, all, "+"
-Optional promotion: empty, empty
-
-Piece: Bishop
-Symbol: "B", "B,b"
-Move: slide (D,A)
-Promotion: all, all, "+"
-Optional promotion: empty, empty
-
-Piece: Gold general
-Symbol: "G", "G,g"
-Move: aleap (1,0)|(-1,0)|(0,1)|(0,-1)|(1,1)|(-1,1)
-Promotion: all, all, "+"
-Optional promotion: empty, empty
 
 Piece: Knight
 Symbol: "+P", "+P,+p"

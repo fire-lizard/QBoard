@@ -451,18 +451,72 @@ bool VBoard::CheckHandPiece()
 	return false;
 }
 
-// Whether the side to move's king is attacked on `board` - a scratch copy, since GetAllMoves
+// Whether `colour`'s king is attacked on `board` - a scratch copy, since GetAllMoves
 // overwrites the board's own move list. Same test CalculateCheck uses to filter moves.
-bool VBoard::KingAttacked(Board* board) const
+bool VBoard::KingAttacked(Board* board, PieceColour colour) const
 {
-	const auto [kx, ky] = board->GetPieceLocation(King, _currentPlayer);
+	const auto [kx, ky] = board->GetPieceLocation(King, colour);
 	if (kx < 0) return false;
 	if (_gameVariant == Xiangqi && dynamic_cast<XiangqiBoard*>(board)->AreTwoKingsLookingOnEachOther()) return true;
-	return board->IsSquareUnderAttack(kx, ky, _currentPlayer);
+	if (_gameVariant == AtomicChess && !board->HasPiece(King, colour == White ? Black : White)) return false; // it blew up: won
+	return board->IsSquareUnderAttack(kx, ky, colour);
 }
 
-// Drops ignore their own restrictions (pawn ranks, nifu, pawn-drop mate), so a mate that
-// only an illegal drop would block shows as plain check. Thread DropPiece's rules through if that matters.
+// Whether some move on the board, drops aside, leaves `colour` out of check.
+bool VBoard::HasLegalMove(Board* position, PieceColour colour) const
+{
+	const std::unique_ptr<Board> scratch(position->Clone());
+	for (const auto& [x, y, nx, ny] : scratch->GetAllMoves(colour))
+	{
+		// No need to look at castling: where that is legal, so is the king's first step of it
+		if (EngineOutputHandler::TakesOwnRook(position, x, y, nx, ny)) continue;
+		const std::unique_ptr<Board> trial(position->Clone());
+		trial->GetMoves(trial->GetData(x, y), x, y);
+		trial->Move(x, y, nx, ny);
+		if (!KingAttacked(trial.get(), colour)) return true;
+	}
+	return false;
+}
+
+// Why the side to move may not drop `type` on the empty square (x, y), or nullptr when it may, by the rules
+// the engines play. Sittuyin and Musketeer Chess only place their set-up pieces, and DropPiece checks those.
+const char* VBoard::DropError(PieceType type, int x, int y) const
+{
+	const int height = _board->GetHeight();
+	if (_gameVariant == CrazyHouse)
+	{
+		return type == Pawn && (y == 0 || y == height - 1) ? "You cannot place a pawn on the first or the last row" : nullptr;
+	}
+	if (_gameVariant == MicroShogi || _gameVariant == KyotoShogi || // any piece on any empty square
+		std::ranges::find(shogiVariants, _gameVariant) == std::end(shogiVariants)) return nullptr;
+	const int ahead = _currentPlayer == White ? y : height - 1 - y; // ranks left in front of the piece
+	if (type == Knight && ahead < 2 && _gameVariant != EuroShogi) // the Euro Shogi one also steps sideways
+	{
+		return "You cannot place knight on the last two rows";
+	}
+	if (type == Lance && ahead == 0) return "You cannot place lance on the last row";
+	if ((type == YariKnight || type == YariBishop) && ahead == 0) return "This piece cannot be placed on the last row";
+	if (type != Pawn) return nullptr;
+	if (ahead == 0) return "You cannot place pawn on the last row";
+	int pawns = 0;
+	for (int j = 0; j < height; j++)
+	{
+		const std::optional<Piece> p = _board->GetData(x, j);
+		if (p != std::nullopt && p->Type == Pawn && p->Colour == _currentPlayer) pawns++;
+	}
+	if (_gameVariant == ToriShogi || _gameVariant == WhaleShogi)
+	{
+		if (pawns > 1) return "You cannot place third pawn on the same column";
+	}
+	else if (pawns > 0) return "You cannot place second pawn on the same column";
+	// A pawn may give check when dropped, but not mate - except in Yari Shogi
+	const std::optional<Piece> king = _board->GetData(x, _currentPlayer == White ? y - 1 : y + 1);
+	if (_gameVariant == YariShogi || king == std::nullopt || king->Type != King || king->Colour == _currentPlayer) return nullptr;
+	const std::unique_ptr<Board> trial(_board->Clone());
+	trial->SetData(x, y, Piece(Pawn, _currentPlayer));
+	return HasLegalMove(trial.get(), king->Colour) ? nullptr : "You cannot checkmate the king by the pawn drop";
+}
+
 void VBoard::UpdateKingStatus()
 {
 	std::string key = _board->GetFEN() + '|' + std::to_string(_gameVariant) + '|' + std::to_string(_currentPlayer);
@@ -478,34 +532,24 @@ void VBoard::UpdateKingStatus()
 	_kingSquare = _board->GetPieceLocation(King, _currentPlayer);
 	if (_kingSquare.first < 0) return;
 
-	Board* scratch = _board->Clone();
-	const bool inCheck = KingAttacked(scratch);
-	bool canMove = false;
-	for (const auto& [x, y, nx, ny] : scratch->GetAllMoves(_currentPlayer))
-	{
-		// No need to look at castling: where that is legal, so is the king's first step of it
-		if (EngineOutputHandler::TakesOwnRook(_board, x, y, nx, ny)) continue;
-		Board* trial = _board->Clone();
-		trial->GetMoves(trial->GetData(x, y), x, y);
-		trial->Move(x, y, nx, ny);
-		canMove = !KingAttacked(trial);
-		delete trial;
-		if (canMove) break;
-	}
-	for (const auto& [type, count] : HandTiles(_currentPlayer))
+	const std::unique_ptr<Board> scratch(_board->Clone());
+	const bool inCheck = KingAttacked(scratch.get(), _currentPlayer);
+	bool canMove = HasLegalMove(_board, _currentPlayer);
+	// Elsewhere the pieces beside the board are only captured, or gated in: they block no check
+	const auto tiles = HasHandPanel() ? HandTiles(_currentPlayer) : std::vector<std::pair<PieceType, int>>();
+	for (const auto& [type, count] : tiles)
 	{
 		for (int x = 0; x < _board->GetWidth() && !canMove; x++)
 		{
 			for (int y = 0; y < _board->GetHeight() && !canMove; y++)
 			{
-				if (scratch->GetData(x, y) != std::nullopt) continue;
+				if (scratch->GetData(x, y) != std::nullopt || DropError(type, x, y) != nullptr) continue;
 				scratch->SetData(x, y, Piece(type, _currentPlayer));
-				canMove = !KingAttacked(scratch);
+				canMove = !KingAttacked(scratch.get(), _currentPlayer);
 				scratch->SetData(x, y, std::nullopt);
 			}
 		}
 	}
-	delete scratch;
 
 	if (inCheck)
 		_kingBrush = canMove ? &_checkColor : &_checkmateColor;
@@ -696,6 +740,13 @@ void VBoard::RecordEngineMove(const QByteArray& moveArray, const Move& castling,
 	}
 }
 
+// svengine passes instead of resigning when it sees no way out in Micro Shogi, which has no passing
+bool VBoard::EngineResigns(const QByteArray& buf, const std::shared_ptr<Engine>& engine) const
+{
+	return buf.contains("bestmove resign") || _gameVariant == MicroShogi && engine->GetType() == XBoard &&
+		std::dynamic_pointer_cast<WbEngine>(engine)->GetOption("shogivar") && buf.contains("move @@@@");
+}
+
 bool VBoard::AskForPromotion()
 {
 	return QMessageBox(QMessageBox::Question, "Promotion", "Would you like to promote this piece?",
@@ -827,24 +878,6 @@ void VBoard::FinishMove(int x, int y, bool drop)
 	{
 		_lastMovePath.emplace_back(x, y);
 	}
-	if (_currentPlayer == White)
-	{
-		if (!_board->HasPiece(King, Black) &&
-			(!_board->HasPiece(MiddleTroop, Black) || !_board->HasPiece(Flag, Black)) &&
-			!_board->HasPiece(Prince, Black) && !_board->HasPiece(Emperor, Black) && _gameVariant != Sittuyin)
-		{
-			QMessageBox::information(this, "Game over", "White wins by eliminating Black King");
-		}
-	}
-	else
-	{
-		if (!_board->HasPiece(King, White) &&
-			(!_board->HasPiece(MiddleTroop, White) || !_board->HasPiece(Flag, White)) &&
-			!_board->HasPiece(Prince, White) && !_board->HasPiece(Emperor, White) && _gameVariant != Sittuyin)
-		{
-			QMessageBox::information(this, "Game over", "Black wins by eliminating White King");
-		}
-	}
 	PushHistory(_currentPlayer == White ? Black : White);
 	if (_comm && _comm->is_connected_remotely())
 	{
@@ -869,6 +902,17 @@ void VBoard::FinishMove(int x, int y, bool drop)
 	_firstShoot = { -1, -1 };
 	_handPiece.reset();
 	this->repaint();
+	AnnounceLostKing();
+}
+
+// The side to move has no king left to move with: say who won. It may have lost it to a player, an engine or an opponent on the network.
+bool VBoard::AnnounceLostKing()
+{
+	const auto has = [&](PieceType royal) { return _board->HasPiece(royal, _currentPlayer); };
+	if (_gameVariant == Sittuyin || has(King) || has(Prince) || has(Emperor) || has(MiddleTroop) && has(Flag)) return false;
+	_statusBar->showMessage("Game over");
+	QMessageBox::information(this, "Game over", _currentPlayer == Black ? "White wins by eliminating Black King" : "Black wins by eliminating White King");
+	return true;
 }
 
 void VBoard::CancelLionMove()
@@ -912,6 +956,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 	if (_comm != nullptr && _comm->is_connected_remotely() && _waitForOtherPlayer) return;
 	if (_blackEngine != nullptr && _blackEngine->IsActive() && _currentPlayer == Black ||
 		_whiteEngine != nullptr && _whiteEngine->IsActive() && _currentPlayer == White) return;
+	if (AnnounceLostKing()) return;
 	const std::shared_ptr<Engine> engine = _currentPlayer == White ? _blackEngine : _whiteEngine;
     const bool isLionPiece = _currentPiece != std::nullopt && std::ranges::find(lionPieces, _currentPiece->Type) != std::end(lionPieces);
 	const bool isShootingPiece = _gameVariant == KoShogi && _currentPiece != std::nullopt &&
@@ -962,7 +1007,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 		_gameVariant == DaiDaiShogi || _gameVariant == MakaDaiDaiShogi || _gameVariant == KoShogi || _gameVariant == TaiShogi) &&
         _currentPiece != std::nullopt && p != std::nullopt && p->Colour == _currentPlayer &&
         x == _oldX && y == _oldY && !_lionMovedOnce && _currentPiece->Type != Thunderclap &&
-        (isLionPiece || _currentPiece->Type == ViceGeneral || _currentPiece->Type == FireDemon || _currentPiece->Type == HeavenlyTetrarch))
+        isLionPiece)
 	{
 		if (_board->IsMovePossible(x, y) && !CheckRepetition(_oldX, _oldY, x, y))
 		{
@@ -1001,7 +1046,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 	// Lion move
     else if (_currentPiece != std::nullopt && (p == std::nullopt || p->Colour != _currentPlayer) && !CheckRepetition(_oldX, _oldY, x, y))
 	{
-		if (isLionPiece && !_lionMovedOnce && EngineOutputHandler::IsLionMove(_currentPiece, _oldX, _oldY, x, y))
+		if (isLionPiece && _gameVariant != ToriShogi && !_lionMovedOnce && EngineOutputHandler::IsLionMove(_currentPiece, _oldX, _oldY, x, y))
 		{
             if (_tcMoves.empty() && (abs(_oldX - x) > 1 || abs(_oldY - y) > 1) && _currentPiece->Type == Thunderclap)
 			{
@@ -1129,7 +1174,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			}
 			else if (PossibleMove(x, y) && (abs(_oldX - x) == 2 || abs(_oldY - y) == 2) &&
                 (_currentPiece->Type == Lion || _currentPiece->Type == LionHawk ||
-                    _currentPiece->Type == BuddhistSpirit || _currentPiece->Type == FreeEagle))
+                    _currentPiece->Type == BuddhistSpirit))
 			{
 				// Lion capture rule #1
 				if (_gameVariant == ChuShogi && _board->GetData(x, y) != std::nullopt &&
@@ -1144,12 +1189,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 				}
 				if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					CheckPromotion(p, x, y);
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
 			else if (PossibleMove(x, y) && (abs(_oldX - x) == 2 || abs(_oldY - y) == 2) &&
@@ -1161,9 +1201,11 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 					_lionFirstMove = { x, y };
 					_lionMovedOnce = true;
 					_lionMovedTwice = true;
+					_moves = _board->Moves(); // with the squares that only a longer move reaches
 					for (int index = _moves.size() - 1; index >= 0; index--)
 					{
 						if (!EngineOutputHandler::IsLionMove(_currentPiece, _oldX, _oldY, x, y) ||
+							_moves[index] == _lionFirstMove && IsPathBlocked(x, y) ||
 							abs(_moves[index].first - x) > 1 || abs(_moves[index].second - y) > 1)
 						{
 							_moves.erase(_moves.begin() + index);
@@ -1173,12 +1215,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 				}
 				else if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					CheckPromotion(p, x, y);
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
 			else if (PossibleMove(x, y) && (abs(_oldX - x) >= 3 || abs(_oldY - y) >= 3) &&
@@ -1187,12 +1224,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			{
 				if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					CheckPromotion(p, x, y);
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
             else if (PossibleMove(x, y) && (abs(_oldX - x) == 2 && _oldY - y == 2 && _currentPiece->Type == Eagle && _currentPiece->Colour == White) ||
@@ -1202,12 +1234,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			{
 				if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					CheckPromotion(p, x, y);
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
 			else if (!(abs(_oldX - x) == 2 && abs(_oldY - y) == 1 || abs(_oldX - x) == 1 && abs(_oldY - y) == 2) &&
@@ -1319,18 +1346,18 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			{
 				if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					CheckPromotion(p, x, y);
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
 			else if (PossibleMove(x, y))
 			{
 				_lionFirstMove = { x, y };
 				_lionMovedOnce = true;
+				if (_currentPiece->Type == LionDog || _currentPiece->Type == FuriousFiend || _currentPiece->Type == TeachingKing)
+				{
+					_moves = _board->Moves(); // with the squares that only a longer move reaches
+					_moves.emplace_back(_oldX, _oldY);
+				}
 				for (int index = _moves.size() - 1; index >= 0; index--)
 				{
                     if (_currentPiece->Type == LionDog || _currentPiece->Type == FuriousFiend ||
@@ -1361,12 +1388,13 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 							_moves.erase(_moves.begin() + index);
 						}
 					}
-                    else if (_currentPiece->Type == FreeEagle || _currentPiece->Type == Eagle || _currentPiece->Type == WingedTiger)
+                    else if (_currentPiece->Type == Eagle || _currentPiece->Type == WingedTiger)
 					{
 						if (!EngineOutputHandler::IsLionMove(_currentPiece, _oldX, _oldY, x, y) ||
 							abs(_moves[index].first - x) > 1 || abs(_moves[index].second - y) > 1 ||
 							abs(_moves[index].first - x) == 1 && abs(_moves[index].second - y) != 1 ||
-							abs(_moves[index].first - x) != 1 && abs(_moves[index].second - y) == 1)
+							abs(_moves[index].first - x) != 1 && abs(_moves[index].second - y) == 1 ||
+							_currentPiece->Type == Eagle && (_moves[index].first == _oldX) != (_moves[index].second == _oldY)) // no turning
 						{
 							_moves.erase(_moves.begin() + index);
 						}
@@ -1442,9 +1470,18 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 		}
 		else if (isLionPiece && _lionMovedOnce)
 		{
-            if (_currentPiece->Type == Lion || _currentPiece->Type == LionHawk ||
-                _currentPiece->Type == BuddhistSpirit || _currentPiece->Type == FreeEagle ||
-                _currentPiece->Type == Falcon || _currentPiece->Type == Eagle ||
+			// The two- and three-step moves below never promote: the engines refuse a "+" on them.
+			// Clicking the first square again ends the move there, which makes it an ordinary single step.
+            if (x == _lionFirstMove.first && y == _lionFirstMove.second && _lionSecondMove.first == -1 &&
+                _currentPiece->Type != ExtensiveFog && _currentPiece->Type != HolyLight)
+			{
+				if (!IsPathBlocked(x, y) && _board->Move(_oldX, _oldY, x, y))
+				{
+					FinishRelayedMove(p, engine, x, y);
+				}
+			}
+            else if (_currentPiece->Type == Lion || _currentPiece->Type == LionHawk ||
+                _currentPiece->Type == BuddhistSpirit || _currentPiece->Type == Falcon || _currentPiece->Type == Eagle ||
                 _currentPiece->Type == WingedTiger || _currentPiece->Type == FlyingHawk ||
                 _currentPiece->Type == RisingDragon)
 			{
@@ -1452,12 +1489,11 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 				{
 					if (dynamic_cast<ChuShogiBoard*>(_board)->DoubleMove(_oldX, _oldY, _lionFirstMove.first, _lionFirstMove.second, x, y))
 					{
-						if (engine != nullptr && engine->IsActive())
+						if (engine != nullptr && engine->IsActive() && !GiveTenjikuPosition(engine, _currentPlayer == White ? Black : White, true))
 						{
 							std::dynamic_pointer_cast<WbEngine>(engine)->DoubleMove(_oldX, _board->GetHeight() - _oldY,
 								_lionFirstMove.first, _board->GetHeight() - _lionFirstMove.second, x, _board->GetHeight() - y);
 						}
-						CheckPromotion(p, x, y);
 						FinishMove(x, y);
 					}
 				}
@@ -1467,7 +1503,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			{
 				if (_lionMovedTwice && PossibleMove(x, y))
 				{
-					if (_lionSecondMove.first != -1)
+					if (_lionSecondMove.first != -1 && _lionSecondMove != std::pair(x, y)) // the second square again: stop there
 					{
 						if (dynamic_cast<MakaDaiDaiShogiBoard*>(_board)->TripleMove(_oldX, _oldY,
 							_lionFirstMove.first, _lionFirstMove.second,
@@ -1480,7 +1516,6 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 									_lionSecondMove.first, _board->GetHeight() - _lionSecondMove.second,
 									x, _board->GetHeight() - y);
 							}
-							CheckPromotion(p, x, y);
 							FinishMove(x, y);
 						}
 					}
@@ -1493,12 +1528,13 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 								std::dynamic_pointer_cast<WbEngine>(engine)->DoubleMove(_oldX, _board->GetHeight() - _oldY,
 									_lionFirstMove.first, _board->GetHeight() - _lionFirstMove.second, x, _board->GetHeight() - y);
 							}
-							CheckPromotion(p, x, y);
 							FinishMove(x, y);
 						}
 					}
 				}
-				else if (abs(_lionFirstMove.first - x) == 2 || abs(_lionFirstMove.second - y) == 2)
+				// Only a second capture lets the Lion Dog and its like take a third step
+				else if (abs(_lionFirstMove.first - x) == 2 || abs(_lionFirstMove.second - y) == 2 ||
+					p == std::nullopt && _currentPiece->Type != GreatElephant)
 				{
 					if (PossibleMove(x, y))
 					{
@@ -1509,7 +1545,6 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 								std::dynamic_pointer_cast<WbEngine>(engine)->DoubleMove(_oldX, _board->GetHeight() - _oldY,
 									_lionFirstMove.first, _board->GetHeight() - _lionFirstMove.second, x, _board->GetHeight() - y);
 							}
-							CheckPromotion(p, x, y);
 							FinishMove(x, y);
 						}
 					}
@@ -1587,11 +1622,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			{
 				if (_board->Move(_oldX, _oldY, x, y))
 				{
-					if (engine != nullptr && engine->IsActive())
-					{
-						std::dynamic_pointer_cast<WbEngine>(engine)->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y);
-					}
-					FinishMove(x, y);
+					FinishRelayedMove(p, engine, x, y);
 				}
 			}
             else if (PossibleMove(x, y) && (_currentPiece->Type == KnightCaptain || _currentPiece->Type == WingedHorse ||
@@ -1604,7 +1635,6 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 						std::dynamic_pointer_cast<WbEngine>(engine)->DoubleMove(_oldX, _board->GetHeight() - _oldY,
 							_lionFirstMove.first, _board->GetHeight() - _lionFirstMove.second, x, _board->GetHeight() - y);
 					}
-					CheckPromotion(p, x, y);
 					FinishMove(x, y);
 				}
 			}
@@ -1665,13 +1695,16 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 		else if (_board->Move(_oldX, _oldY, x, y))
 		{
             const char promotion = CheckPromotion(p, x, y);
-			if (engine != nullptr && engine->IsActive())
+			// svengine refuses the Heavenly Tetrarch's three squares sideways, which its own rules allow
+			const bool slip = _board->GetData(x, y) == std::nullopt || _currentPiece->Type == HeavenlyTetrarch && abs(_oldX - x) == 3 && _oldY == y;
+			if (engine != nullptr && engine->IsActive() && !(slip && GiveTenjikuPosition(engine, _currentPlayer == White ? Black : White, true)))
 			{
                 if (engine->GetType() == USI)
 					engine->Move(_board->GetWidth() - _oldX, _oldY, _board->GetWidth() - x, y, promotion);
 				else
 					engine->Move(_oldX, EngineOutputHandler::EngineRank(_gameVariant, _board->GetHeight(), _oldY),
-					             x, EngineOutputHandler::EngineRank(_gameVariant, _board->GetHeight(), y), promotion);
+					             x, EngineOutputHandler::EngineRank(_gameVariant, _board->GetHeight(), y),
+					             EngineOutputHandler::PromotionFor(engine, _board, _gameVariant, x, y, promotion));
 			}
 			if (_board->GetData(x, y) != std::nullopt)
 			{
@@ -1680,7 +1713,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 			FinishMove(x, y);
 		}
 	}
-	else if (x == _oldX && y == _oldY && _lionMovedTwice && abs(_lionSecondMove.first - x) < 2 && abs(_lionSecondMove.second - y) < 2)
+	else if (x == _oldX && y == _oldY && _lionMovedTwice && _lionSecondMove.first != -1 && abs(_lionSecondMove.first - x) < 2 && abs(_lionSecondMove.second - y) < 2)
 	{
 		if (dynamic_cast<MakaDaiDaiShogiBoard*>(_board)->TripleMove(_oldX, _oldY, _lionFirstMove.first, _lionFirstMove.second, _lionSecondMove.first, _lionSecondMove.second, x, y))
 		{
@@ -1712,7 +1745,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 	{
 		if (dynamic_cast<ChuShogiBoard*>(_board)->DoubleMove(_oldX, _oldY, _lionFirstMove.first, _lionFirstMove.second, x, y))
 		{
-			if (engine != nullptr && engine->IsActive())
+			if (engine != nullptr && engine->IsActive() && !GiveTenjikuPosition(engine, _currentPlayer == White ? Black : White, true))
 			{
 				std::dynamic_pointer_cast<WbEngine>(engine)->DoubleMove(_oldX, _board->GetHeight() - _oldY, _lionFirstMove.first, _board->GetHeight() - _lionFirstMove.second, x, _board->GetHeight() - y);
 			}
@@ -1729,6 +1762,9 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 		_preparedToShoot = false;
 		_shoots.clear();
 		_moves = _board->Moves();
+		// A capture on the second square may jump, but only as the first step of a longer move
+		std::erase_if(_moves, [this](const std::pair<int, int>& t) { return IsPathBlocked(t.first, t.second) &&
+			(_board->GetData(t.first, t.second) == std::nullopt || abs(t.first - _oldX) > 2 || abs(t.second - _oldY) > 2); });
 		CancelLionMove();
         if (_gameVariant != ShoShogi && _gameVariant != ChuShogi && _gameVariant != DaiShogi && _gameVariant != TenjikuShogi &&
             _gameVariant != DaiDaiShogi && _gameVariant != MakaDaiDaiShogi && _gameVariant != KoShogi && _gameVariant != TaiShogi)
@@ -1788,7 +1824,8 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 void VBoard::FinishRelayedMove(const std::optional<Piece>& captured, const std::shared_ptr<Engine>& engine, int x, int y)
 {
 	const char promotion = CheckPromotion(captured, x, y);
-	if (engine != nullptr && engine->IsActive())
+	const bool burnt = _board->GetData(x, y) == std::nullopt;
+	if (engine != nullptr && engine->IsActive() && !(burnt && GiveTenjikuPosition(engine, _currentPlayer == White ? Black : White, true)))
 	{
 		engine->Move(_oldX, _board->GetHeight() - _oldY, x, _board->GetHeight() - y, promotion);
 	}
@@ -1798,6 +1835,54 @@ void VBoard::FinishRelayedMove(const std::optional<Piece>& captured, const std::
 			promotion, captured != std::nullopt ? 'x' : ' ');
 	}
 	FinishMove(x, y);
+}
+
+// svengine's Tenjiku does not keep to its own rules beside a Fire Demon: a Lion that takes one step there survives, and one that
+// burns after two captures leaves the first piece standing. So after such a move it is given the position instead of the move.
+bool VBoard::GiveTenjikuPosition(const std::shared_ptr<Engine>& engine, PieceColour toMove, bool go) const
+{
+	const auto wb = std::dynamic_pointer_cast<WbEngine>(engine);
+	if (_gameVariant != TenjikuShogi || wb == nullptr || !wb->IsActive() || !wb->GetOption("shogivar") || !wb->GetOption("setboard")) return false;
+	wb->SetFEN(EngineOutputHandler::GetFenFromBoard(_board, _gameVariant, toMove).toStdString());
+	if (go) wb->Move();
+	return true;
+}
+
+// The Lion Dog, the Teaching King and the Furious Fiend slide, so a piece in the way stops them. Within two squares the Fiend jumps like a Lion.
+bool VBoard::IsPathBlocked(int x, int y) const
+{
+	const int dx = x - _oldX, dy = y - _oldY, steps = std::max(abs(dx), abs(dy));
+	if (_currentPiece == std::nullopt || _currentPiece->Type != LionDog && _currentPiece->Type != TeachingKing &&
+		(_currentPiece->Type != FuriousFiend || steps <= 2)) return false;
+	for (int i = 1; i < steps; i++)
+	{
+		if (_board->GetData(_oldX + dx * i / steps, _oldY + dy * i / steps) != std::nullopt) return true;
+	}
+	return false;
+}
+
+// Whether the piece on (x, y) could never move again, even on an empty board. That is what makes a promotion compulsory.
+bool VBoard::IsStranded(int x, int y) const
+{
+	const std::unique_ptr<Board> empty(_board->Clone());
+	for (int i = 0; i < empty->GetWidth(); i++)
+	{
+		for (int j = 0; j < empty->GetHeight(); j++)
+		{
+			if (i != x || j != y) empty->SetData(i, j, std::nullopt);
+		}
+	}
+	empty->GetMoves(empty->GetData(x, y), x, y);
+	return empty->Moves().empty();
+}
+
+// Was this player's previous move the one that brought the current piece into the promotion zone?
+bool VBoard::HasJustEnteredZone() const
+{
+	if (_fenHistory.size() < 2) return false;
+	const BoardSnapshot& previous = _fenHistory[_fenHistory.size() - 2]; // what this player left behind last time
+	return previous.sideToMove != _currentPlayer && previous.path.size() > 1 && previous.path.back() == std::pair(_oldX, _oldY) &&
+		!EngineOutputHandler::IsInsidePromotionZone(_gameVariant, _currentPlayer, previous.path.front().second);
 }
 
 char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
@@ -2060,6 +2145,11 @@ char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
             _board->Promote(x, y);
         }
     }
+    else if (_gameVariant == MicroShogi)
+	{
+		// MicroShogiBoard::Move has turned the capturing piece over already
+		if (p != std::nullopt && _currentPiece->Type != King) promotion = '+';
+	}
     else if (_gameVariant == DaiDaiShogi || _gameVariant == TaiShogi)
 	{
         if (!_currentPiece->IsPromoted && p != std::nullopt &&
@@ -2084,14 +2174,10 @@ char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
 				promotion = '+';
                 _board->Promote(x, y, BuddhistSpirit);
 			}
-            else if (p->IsPromoted || AskForPromotion())
+            else
 			{
 				promotion = '+';
                 _board->Promote(x, y);
-			}
-			else
-			{
-				promotion = '=';
 			}
 		}
 	}
@@ -2156,40 +2242,36 @@ char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
 			}
 		}
 	}
+	else if (_board->GetData(x, y) == std::nullopt)
+	{
+		// burnt beside a Fire Demon: nothing left to promote
+	}
 	else if (std::ranges::find(shogiVariants, _gameVariant) != std::end(shogiVariants))
 	{
-        const PieceType pt = _currentPiece->Type;
-		const bool pcond1 = EngineOutputHandler::CanBePromoted(_currentPiece, _gameVariant, _oldY, y);
-		const bool pcond2 = (_gameVariant == ChuShogi || _gameVariant == DaiShogi || _gameVariant == TenjikuShogi) &&
-			EngineOutputHandler::HasPromotion(_currentPiece, _gameVariant) &&
-			EngineOutputHandler::IsInsidePromotionZone(_gameVariant, _currentPlayer, _oldY) &&
-			EngineOutputHandler::IsInsidePromotionZone(_gameVariant, _currentPlayer, y) && p != std::nullopt;
-		const bool pcond3 = _gameVariant == ChuShogi && pt == Pawn &&
-            ((y == _board->GetHeight() - 1 && _currentPiece->Colour == Black) || (y == 0 && _currentPiece->Colour == White));
-		if (pcond1 || pcond2 || pcond3)
+		const bool inZone = EngineOutputHandler::IsInsidePromotionZone(_gameVariant, _currentPlayer, y);
+		const bool wasInZone = EngineOutputHandler::IsInsidePromotionZone(_gameVariant, _currentPlayer, _oldY);
+		const bool canPromote = EngineOutputHandler::CanBePromoted(_currentPiece, _gameVariant, _oldY, y);
+		const bool mustPromote = canPromote && (_gameVariant == ToriShogi || IsStranded(x, y));
+		// Chu Shogi: a pawn that did not promote on entering has to wait for the last rank, any other piece
+		// may not promote on the very next turn, unless it captures
+		const bool hasDeclined = _gameVariant == ChuShogi && wasInZone && (_currentPiece->Type == Pawn || p == std::nullopt && HasJustEnteredZone());
+		if (mustPromote || canPromote && !hasDeclined)
 		{
-            if (_gameVariant == ToriShogi)
-            {
-                _board->Promote(x, y);
-            }
-            else if (((pt == Pawn && _gameVariant != ChuShogi && _gameVariant != HeianDaiShogi) || (pt == Knight && _gameVariant != HeianDaiShogi) ||
-                      (pt == Lance && _gameVariant != HeianDaiShogi)) &&
-                ((y == _board->GetHeight() - 1 && _currentPiece->Colour == Black) || (y == 0 && _currentPiece->Colour == White)))
+			if (mustPromote || AskForPromotion())
 			{
-                _board->Promote(x, y);
+				_board->Promote(x, y);
+				promotion = '+';
 			}
-            else if (!_currentPiece->IsPromoted)
+			else
 			{
-				if (AskForPromotion())
-				{
-                    _board->Promote(x, y);
-					promotion = '+';
-				}
-				else
-				{
-					promotion = '=';
-				}
+				promotion = '=';
 			}
+		}
+		else if (_gameVariant == ToriShogi && (inZone || wasInZone))
+		{
+			// svengine wants the "+" here from every piece, even one that has nothing to promote to
+			const auto engine = std::dynamic_pointer_cast<WbEngine>(_currentPlayer == White ? _blackEngine : _whiteEngine);
+			if (engine != nullptr && engine->GetOption("shogivar")) promotion = '+';
 		}
 	}
 	return promotion;
@@ -2563,6 +2645,22 @@ void VBoard::SetBlackEngine(std::shared_ptr<Engine> engine)
 	_blackEngineBuffer.clear();
 }
 
+// Hand a loaded or edited position to the engines, and let the one whose turn it is play on from it
+void VBoard::GivePosition(const std::string& fen) const
+{
+	for (const auto& engine : { _blackEngine, _whiteEngine })
+	{
+		if (engine == nullptr || !engine->IsActive()) continue;
+		if (const auto wb = std::dynamic_pointer_cast<WbEngine>(engine); wb != nullptr && !wb->GetOption("setboard"))
+		{
+			wb->Edit(_board);
+			continue;
+		}
+		engine->SetFEN(fen);
+		if (engine == (_currentPlayer == White ? _whiteEngine : _blackEngine)) engine->Move();
+	}
+}
+
 void VBoard::SetCommunications(Communications* _communications)
 {
 	_waitForOtherPlayer = _comm != nullptr && _comm->is_listening();
@@ -2646,28 +2744,7 @@ void VBoard::SetEditorMode(bool editorMode, bool newGameStarted)
 				delete _editorBoard;
 				_editorBoard = nullptr;
 				ResetHistory(_currentPlayer);
-				if (_blackEngine != nullptr && _blackEngine->IsActive())
-				{
-                    if (_blackEngine->GetType() == XBoard && !std::dynamic_pointer_cast<WbEngine>(_blackEngine)->GetOption("setboard"))
-					{
-						std::dynamic_pointer_cast<WbEngine>(_blackEngine)->Edit(_board);
-					}
-					else
-					{
-						_blackEngine->SetFEN(EngineOutputHandler::GetFenFromBoard(_board, _gameVariant, _currentPlayer).toStdString());
-					}
-				}
-				if (_whiteEngine != nullptr && _whiteEngine->IsActive())
-				{
-                    if (_whiteEngine->GetType() == XBoard && !std::dynamic_pointer_cast<WbEngine>(_whiteEngine)->GetOption("setboard"))
-					{
-						std::dynamic_pointer_cast<WbEngine>(_whiteEngine)->Edit(_board);
-					}
-					else
-					{
-						_whiteEngine->SetFEN(EngineOutputHandler::GetFenFromBoard(_board, _gameVariant, _currentPlayer).toStdString());
-					}
-				}
+				GivePosition(EngineOutputHandler::GetFenFromBoard(_board, _gameVariant, _currentPlayer).toStdString());
 			}
 			else
 			{
@@ -2901,7 +2978,7 @@ void VBoard::whiteEngineReadyReadStandardOutput()
 		}
 		return;
 	}
-	if (buf.contains("bestmove resign"))
+	if (EngineResigns(buf, _whiteEngine))
 	{
 		this->_statusBar->showMessage("Game over");
 		QMessageBox::information(this, "Game over", "White engine resigns - Black wins");
@@ -2936,16 +3013,15 @@ void VBoard::whiteEngineReadyReadStandardOutput()
 		return;
 	}
 	PushHistory(Black);
-	if (_blackEngine != nullptr && _blackEngine->IsActive())
-	{
-		if (!EngineOutputHandler::RelayMove(_blackEngine, moveArray, castling, _board, _gameVariant)) return;
-	}
-	else
-	{
-		_currentPlayer = Black;
-	}
+	_currentPlayer = Black;
+	const bool resync = _gameVariant == TenjikuShogi && !_lastMovePath.empty() && (_lastMovePath.size() > 2 ||
+		_board->GetData(_lastMovePath.back().first, _lastMovePath.back().second) == std::nullopt);
+	if (resync) GiveTenjikuPosition(_whiteEngine, Black, false);
+	if (_blackEngine != nullptr && _blackEngine->IsActive() && !(resync && GiveTenjikuPosition(_blackEngine, Black, true)) &&
+		!EngineOutputHandler::RelayMove(_blackEngine, moveArray, castling, _board, _gameVariant)) return;
 	this->_statusBar->showMessage("Black move");
 	this->repaint();
+	AnnounceLostKing();
 }
 
 void VBoard::whiteEngineReadyReadStandardError() const
@@ -3019,7 +3095,7 @@ void VBoard::blackEngineReadyReadStandardOutput()
 		}
 		return;
 	}
-	if (buf.contains("bestmove resign"))
+	if (EngineResigns(buf, _blackEngine))
 	{
 		this->_statusBar->showMessage("Game over");
 		QMessageBox::information(this, "Game over", "Black engine resigns - White wins");
@@ -3052,16 +3128,15 @@ void VBoard::blackEngineReadyReadStandardOutput()
 		return;
 	}
 	PushHistory(White);
-	if (_whiteEngine != nullptr && _whiteEngine->IsActive())
-	{
-		if (!EngineOutputHandler::RelayMove(_whiteEngine, moveArray, castling, _board, _gameVariant)) return;
-	}
-	else
-	{
-		_currentPlayer = White;
-	}
+	_currentPlayer = White;
+	const bool resync = _gameVariant == TenjikuShogi && !_lastMovePath.empty() && (_lastMovePath.size() > 2 ||
+		_board->GetData(_lastMovePath.back().first, _lastMovePath.back().second) == std::nullopt);
+	if (resync) GiveTenjikuPosition(_blackEngine, White, false);
+	if (_whiteEngine != nullptr && _whiteEngine->IsActive() && !(resync && GiveTenjikuPosition(_whiteEngine, White, true)) &&
+		!EngineOutputHandler::RelayMove(_whiteEngine, moveArray, castling, _board, _gameVariant)) return;
     this->_statusBar->showMessage(_gameVariant == Xiangqi || _gameVariant == Janggi ? "Red move" : "White move");
 	this->repaint();
+	AnnounceLostKing();
 }
 
 void VBoard::blackEngineReadyReadStandardError() const
@@ -3111,11 +3186,11 @@ void VBoard::contextMenuEvent(QContextMenuEvent* event)
 		{
 			const std::string str = StringManager::PieceType2Description(_gameVariant, cp);
 			menu.addAction(QString::fromStdString(str));
-			// A Kyoto coin in hand may be dropped on either face, so offer the other one too. The
-			// hand stores whichever face it was captured on, which is half of the legal drops.
-			if (_gameVariant == KyotoShogi)
+			// A Kyoto or Micro coin in hand may be dropped on either face, so offer the other one too.
+			// The hand stores only one of them, which is half of the legal drops.
+			if (const PieceType other = EngineOutputHandler::OtherFace(_gameVariant, cp); other != None)
 			{
-				menu.addAction(QString::fromStdString(StringManager::PieceType2Description(_gameVariant, KyotoFlip(cp))));
+				menu.addAction(QString::fromStdString(StringManager::PieceType2Description(_gameVariant, other)));
 			}
 		}
 	}
@@ -3139,67 +3214,11 @@ void VBoard::DropPiece(PieceType newPiece, int x, int y)
 		mb.exec();
 		return;
 	}
-	if (_gameVariant == CrazyHouse && newPiece == Pawn && (y == 0 || y == _board->GetHeight() - 1))
+	if (const char* error = DropError(newPiece, x, y))
 	{
-		QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place a pawn on the first or the last row",
-			QMessageBox::Ok, this);
+		QMessageBox mb(QMessageBox::Warning, "Illegal drop", error, QMessageBox::Ok, this);
 		mb.exec();
 		return;
-	}
-	if (std::ranges::find(shogiVariants, _gameVariant) != std::end(shogiVariants))
-	{
-		if (newPiece == Pawn)
-		{
-			if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place pawn on the last row",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-			// Kyoto has neither rule: a pawn and a rook are one coin, so two pawns on a file are
-			// two different pieces, and a pawn drop may give check. Its engines offer both.
-			const std::optional<Piece> kp = _currentPlayer == White ? _board->GetData(x, y - 1) : _board->GetData(x, y + 1);
-			if (kp != std::nullopt && kp->Type == King && kp->Colour != _currentPlayer &&
-				_gameVariant != YariShogi && _gameVariant != KyotoShogi)
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot check king by the pawn drop",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-			for (int index = 0; _gameVariant != KyotoShogi && index < _board->GetHeight(); index++)
-			{
-				const std::optional<Piece> p = _board->GetData(x, index);
-				if (p != std::nullopt && p->Type == Pawn && p->Colour == _currentPlayer)
-				{
-					QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place second pawn on the same column",
-						QMessageBox::Ok, this);
-					mb.exec();
-					return;
-				}
-			}
-		}
-		else if (newPiece == Lance)
-		{
-			if ((_currentPlayer == White && y == 0) || (_currentPlayer == Black && y == _board->GetHeight() - 1))
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place lance on the last row",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-		}
-		else if (newPiece == Knight)
-		{
-			if ((_currentPlayer == White && y <= 1) || (_currentPlayer == Black && y >= _board->GetHeight() - 2))
-			{
-				QMessageBox mb(QMessageBox::Warning, "Illegal drop", "You cannot place knight on the last two rows",
-					QMessageBox::Ok, this);
-				mb.exec();
-				return;
-			}
-		}
 	}
 	if (_gameVariant == Sittuyin)
 	{
@@ -3258,7 +3277,8 @@ void VBoard::DropPiece(PieceType newPiece, int x, int y)
 		}
 	}
 	_board->SetData(x, y, Piece(newPiece, _currentPlayer));
-        const char sc = _board->GetStringCode(x, y)[0];
+	// On the board a Yari rook is "Y" and a tokin may be "+P", but a drop takes one letter: "R", and "A" in Micro
+	const char sc = newPiece == YariRook ? 'R' : newPiece == Tokin ? (_gameVariant == MicroShogi ? 'A' : 'T') : _board->GetStringCode(x, y)[0];
 	const std::shared_ptr<Engine> engine = _currentPlayer == White ? _blackEngine : _whiteEngine;
 	if (engine != nullptr && engine->IsActive() && _gameVariant != MusketeerChess)
 	{
@@ -3269,10 +3289,10 @@ void VBoard::DropPiece(PieceType newPiece, int x, int y)
 	}
 	EngineOutputHandler::AddMove(_board, _gameVariant, newPiece, sc, '*', x, y, ' ', ' ');
 	auto* store = dynamic_cast<PieceStorage*>(_board);
-	// A Kyoto coin is held under the face it was captured on; dropping the other face spends the same coin.
-	if (!store->RemoveCapturedPiece(newPiece, _currentPlayer) && _gameVariant == KyotoShogi)
+	// A Kyoto or Micro coin is held under one face; dropping the other face spends the same coin.
+	if (!store->RemoveCapturedPiece(newPiece, _currentPlayer))
 	{
-		store->RemoveCapturedPiece(KyotoFlip(newPiece), _currentPlayer);
+		store->RemoveCapturedPiece(EngineOutputHandler::OtherFace(_gameVariant, newPiece), _currentPlayer);
 	}
 	if (_gameVariant == MusketeerChess)
 	{

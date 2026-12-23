@@ -107,7 +107,7 @@ namespace {
 
 		{Shogi,             "shogi"},
 		{MicroShogi,        "micro_shogi"},
-		{KyotoShogi,        "5x5+4_shogi"},
+		{KyotoShogi,        "kyotoshogi"},
 		{MiniShogi,         "5x5+5_shogi"},
 		{JudkinShogi,       "6x6+6_shogi"},
 		{WhaleShogi,        "whale_shogi"},

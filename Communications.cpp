@@ -433,6 +433,7 @@ void Communications::slot_update_board() const
     m_vboard->SetCurrentPlayer(m_vboard->GetCurrentPlayer() == White ? Black : White);
     m_vboard->SetWaitForOtherPlayer(false);
     m_vboard->PushHistory(m_vboard->GetCurrentPlayer());
+    m_vboard->AnnounceLostKing();
 }
 
 void Communications::stop_listening()

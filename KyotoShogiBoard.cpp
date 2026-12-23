@@ -89,8 +89,11 @@ void KyotoShogiBoard::Promote(int x, int y, PieceType pt)
 
 // Kyoto's tokin needs a letter of its own. Board::GetStringCode writes it as "+P", which the engines
 // read as the tokin's own other face (a rook), and which the drop relay truncates to a bare '+'.
+// A gold or a rook is written as just that, whichever face it was dropped with ("+Y" for a former knight).
 std::string KyotoShogiBoard::GetStringCode(int x, int y) const
 {
     if (GetData(x, y) != std::nullopt && GetData(x, y)->Type == Tokin) return "T";
+    if (GetData(x, y) != std::nullopt && GetData(x, y)->Type == Gold) return "G";
+    if (GetData(x, y) != std::nullopt && GetData(x, y)->Type == Rook) return "R";
     return ShogiBoard::GetStringCode(x, y);
 }

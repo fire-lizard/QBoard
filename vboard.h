@@ -87,6 +87,7 @@ public:
 	void SetMainWindow(QMainWindow *window);
 	void SetWhiteEngine(std::shared_ptr<Engine> engine);
 	void SetBlackEngine(std::shared_ptr<Engine> engine);
+	void GivePosition(const std::string& fen) const;
 	void SetCommunications(Communications* communications);
 	void SetWaitForOtherPlayer(bool waitForOtherPlayer);
 	QStatusBar* GetStatusBar() const;
@@ -112,6 +113,7 @@ public:
 	const std::vector<BoardSnapshot>& GetHistory() const;
 	void ResetHistory(PieceColour sideToMove);
 	void PushHistory(PieceColour sideToMove);
+	bool AnnounceLostKing();
 	void PreviewPosition(const BoardSnapshot* snapshot);
 
 protected:
@@ -126,9 +128,14 @@ protected:
 private:
 	bool CheckRepetition(int oldX, int oldY, int newX, int newY);
     char CheckPromotion(const std::optional<Piece>& p, int x, int y);
+	bool IsStranded(int x, int y) const;
+	bool HasJustEnteredZone() const;
+	bool IsPathBlocked(int x, int y) const;
+	bool GiveTenjikuPosition(const std::shared_ptr<Engine>& engine, PieceColour toMove, bool go) const;
 	char CheckGating(int x, int y);
 	bool PossibleMove(int x, int y) const;
 	bool PossibleShoot(int x, int y) const;
+	bool EngineResigns(const QByteArray& buf, const std::shared_ptr<Engine>& engine) const;
 	bool AskForPromotion();
 	void Shoot(int x, int y);
 	void FinishMove(int x, int y, bool drop = false);
@@ -147,7 +154,9 @@ private:
 	void PaintHand(QWidget* panel, PieceColour colour);
 	void HandClick(QWidget* panel, PieceColour colour, QMouseEvent* event);
 	void DropPiece(PieceType newPiece, int x, int y);
-	bool KingAttacked(Board* board) const;
+	const char* DropError(PieceType type, int x, int y) const;
+	bool KingAttacked(Board* board, PieceColour colour) const;
+	bool HasLegalMove(Board* position, PieceColour colour) const;
 	void UpdateKingStatus();
 
 	Board *_board;

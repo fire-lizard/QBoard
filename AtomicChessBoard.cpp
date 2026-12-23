@@ -55,6 +55,22 @@ void AtomicChessBoard::Initialize()
 	}
 }
 
+// Nobody may blow up their own king, so a king never captures and nothing is captured beside it.
+// That is also why two kings standing side by side cannot be in check.
+void AtomicChessBoard::GetMoves(const std::optional<Piece>& piece, int x, int y)
+{
+	ChessBoard::GetMoves(piece, x, y);
+	if (piece == std::nullopt) return;
+	const auto [kx, ky] = GetPieceLocation(King, piece->Colour);
+	if (kx < 0) return;
+	std::erase_if(_moves, [&](const std::pair<int, int>& to)
+	{
+		const std::optional<Piece> target = GetData(to.first, to.second);
+		const bool captures = target != std::nullopt ? target->Colour != piece->Colour : piece->Type == Pawn && to.first != x;
+		return captures && abs(to.first - kx) < 2 && abs(to.second - ky) < 2;
+	});
+}
+
 bool AtomicChessBoard::Move(int oldX, int oldY, int newX, int newY, bool cl)
 {
 	const PieceType destPieceType = GetData(newX, newY) != std::nullopt ? GetData(newX, newY)->Type : None;

@@ -201,8 +201,6 @@ void MakaDaiDaiShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, in
 		CheckMove(piece, x - 1, y);
 		CheckMove(piece, x - 1, y - 1);
 
-		CheckNullMove(x, y);
-
 		CheckMove(piece, x + 2, y + 2);
 		CheckMove(piece, x + 2, y);
 		CheckMove(piece, x + 2, y - 2);
@@ -309,8 +307,6 @@ void MakaDaiDaiShogiBoard::GetMoves(const std::optional<Piece>& piece, int x, in
 		CheckMove(piece, x - 1, y + 1);
 		CheckMove(piece, x - 1, y);
 		CheckMove(piece, x - 1, y - 1);
-
-		CheckNullMove(x, y);
 
 		CheckMove(piece, x + 2, y + 2);
 		CheckMove(piece, x + 2, y);
