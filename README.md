@@ -19,6 +19,10 @@
      * Falcon Chess
      * Knightmate Chess
      * Grande Acedrex
+     * Embassy Chess
+     * Maharaja and the Sepoys
+     * Great Chess (Indian Great Chess)
+     * Ultima (Baroque Chess)
      * Crazyhouse
   2. Shogi Variants
      * Shogi

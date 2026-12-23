@@ -1117,6 +1117,27 @@ PieceType StringManager::StringCode2PieceType(GameVariant gameVariant, const std
         if (stringCode == "F") return Falcon;
         return StringCode2PieceType(Shatranj, stringCode);
     }
+    if (gameVariant == MaharajaChess)
+    {
+        if (stringCode == "M") return King;
+        return StringCode2PieceType(Shatranj, stringCode);
+    }
+    if (gameVariant == GreatChess)
+    {
+        if (stringCode == "V") return Archbishop;
+        if (stringCode == "W") return Chancellor;
+        if (stringCode == "G") return Amazon;
+        return StringCode2PieceType(Shatranj, stringCode);
+    }
+    if (gameVariant == UltimaChess)
+    {
+        if (stringCode == "W") return Withdrawer;
+        if (stringCode == "L") return LongLeaper;
+        if (stringCode == "C") return Coordinator;
+        if (stringCode == "I") return Immobilizer;
+        if (stringCode == "X") return Chameleon;
+        return StringCode2PieceType(Shatranj, stringCode);
+    }
     if (gameVariant == SeirawanChess)
     {
         // The Hawk and the Elephant, which is what the engines' H and E mean here.

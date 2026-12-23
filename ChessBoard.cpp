@@ -155,6 +155,19 @@ bool ChessBoard::EnemyPawnsAround(int x, int y) const
 	return fpa || spa;
 }
 
+void ChessBoard::GetAmazonMoves(const std::optional<Piece>& piece, int x, int y)
+{
+	ChessBoard::GetMoves(Piece(Queen, piece->Colour), x, y);
+	CheckMove(piece, x + 1, y + 2);
+	CheckMove(piece, x - 1, y + 2);
+	CheckMove(piece, x + 2, y + 1);
+	CheckMove(piece, x + 2, y - 1);
+	CheckMove(piece, x - 2, y + 1);
+	CheckMove(piece, x - 2, y - 1);
+	CheckMove(piece, x + 1, y - 2);
+	CheckMove(piece, x - 1, y - 2);
+}
+
 void ChessBoard::GetMoves(const std::optional<Piece>& piece, int x, int y)
 {
 	_moves.clear();

@@ -13,7 +13,8 @@ enum GameFormat
 enum GameVariant
 {
     Chess, CapablancaChess, GothicChess, JanusChess, ChancellorChess, ModernChess, GrandChess, OmegaChess, NightriderChess, CourierChess,
-	AmazonChess, AtomicChess, CylinderChess, KnightmateChess, MusketeerChess, SeirawanChess, FalconChess, CrazyHouse, GrandeAcedrex, Xiangqi,
+	AmazonChess, AtomicChess, CylinderChess, KnightmateChess, MusketeerChess, SeirawanChess, FalconChess, CrazyHouse, GrandeAcedrex, EmbassyChess, MaharajaChess,
+	GreatChess, UltimaChess, Xiangqi,
 	Janggi, Shatar, Shatranj, Makruk, Sittuyin, Shogi, MicroShogi, KyotoShogi, MiniShogi, JudkinShogi, WhaleShogi, ToriShogi, EuroShogi,
 	YariShogi, HeianShogi, ShoShogi, CrazyWa, ChuShogi, HeianDaiShogi, DaiShogi, TenjikuShogi, DaiDaiShogi, MakaDaiDaiShogi, KoShogi, TaiShogi
 };
@@ -83,7 +84,11 @@ enum PieceType
     // Courier Chess Pieces
     Sage, Schleich, Courier,
 	// Musketeer Chess Pieces
-	Fortress, Spider
+	Fortress, Spider,
+	// Great Chess Piece
+	Amazon,
+	// Ultima Pieces
+	Withdrawer, LongLeaper, Coordinator, Immobilizer, Chameleon
 };
 
 enum Direction
@@ -92,7 +97,8 @@ enum Direction
 };
 
 inline GameVariant chessVariants[] = { Chess, CapablancaChess, GothicChess, JanusChess, GrandChess, OmegaChess, NightriderChess, SeirawanChess, FalconChess,
-	                                   CrazyHouse, ChancellorChess, ModernChess, MusketeerChess, AmazonChess, AtomicChess, CylinderChess, KnightmateChess };
+	                                   CrazyHouse, ChancellorChess, ModernChess, MusketeerChess, AmazonChess, AtomicChess, CylinderChess, KnightmateChess,
+	                                   EmbassyChess, MaharajaChess, GreatChess, UltimaChess };
 
 inline GameVariant shogiVariants[] = { MicroShogi, KyotoShogi, Shogi, MiniShogi, JudkinShogi, WhaleShogi, ToriShogi, EuroShogi, YariShogi, HeianShogi,
                                        ChuShogi, HeianDaiShogi, DaiShogi, ShoShogi, CrazyWa, TenjikuShogi, DaiDaiShogi, MakaDaiDaiShogi, KoShogi, TaiShogi };
@@ -155,6 +161,10 @@ inline PieceType TenjikuShogiPieces[] = { King, Lion, Queen, DragonKing, DragonH
 inline PieceType ChessPieces[] = { King, Queen, Bishop, Knight, Rook, Pawn };
 
 inline PieceType GothicChessPieces[] = { King, Queen, Bishop, Knight, Rook, Pawn, Chancellor, Archbishop };
+
+inline PieceType GreatChessPieces[] = { King, Queen, Bishop, Knight, Rook, Pawn, Chancellor, Archbishop, Amazon };
+
+inline PieceType UltimaChessPieces[] = { King, Withdrawer, Chameleon, LongLeaper, Coordinator, Immobilizer, Pawn };
 
 inline PieceType JanusChessPieces[] = { King, Queen, Bishop, Knight, Rook, Pawn, Archbishop };
 

@@ -22,6 +22,7 @@ public:
 
 protected:
 	void GetEnPassantMoves(Piece piece, int x, int y);
+	void GetAmazonMoves(const std::optional<Piece>& piece, int x, int y);
 	virtual bool EnemyPawnsAround(int x, int y) const;
 
     bool _wkc = true;

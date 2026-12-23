@@ -19,6 +19,7 @@ private:
     static QString GetChessImageFileName2(PieceColour pieceColour, PieceType pieceType);
     static QString GetMakrukImageFileName(PieceColour pieceColour, PieceType pieceType, bool isPromoted);
     static QString GetFalconChessImageFileName(PieceColour pieceColour, PieceType pieceType, bool isPromoted);
+    static QString GetUltimaChessImageFileName(PieceColour pieceColour, PieceType pieceType);
     static QString GetXiangqiImageFileName(PieceColour pieceColour, PieceType pieceType);
     static QString GetShogiImageFileName(PieceColour pieceColour, PieceType pieceType, bool isPromoted);
     static QString GetMnemonicImageFileName(PieceColour pieceColour, PieceType pieceType, bool isPromoted);

@@ -148,6 +148,11 @@ std::string ShatranjBoard::GetStringCode(int x, int y) const
 	}
 }
 
+char ShatranjBoard::PgnLetter(PieceType pieceType) const
+{
+	return _pieceToPGN.at(pieceType);
+}
+
 void ShatranjBoard::WriteMove(PieceType pieceType, int x1, int y1, int x2, int y2, char promotion, bool capture)
 {
 	if (_moveCount % 2 == 0)
@@ -156,7 +161,7 @@ void ShatranjBoard::WriteMove(PieceType pieceType, int x1, int y1, int x2, int y
 	}
 	if (pieceType != Pawn)
 	{
-		_pgn += _pieceToPGN.at(pieceType);
+		_pgn += PgnLetter(pieceType);
 	}
 	if (capture)
 	{

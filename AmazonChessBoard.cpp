@@ -60,22 +60,7 @@ void AmazonChessBoard::GetMoves(const std::optional<Piece>& piece, int x, int y)
 	switch (piece->Type)
 	{
 	case Queen:
-		CheckDirection(piece, x, y, North);
-		CheckDirection(piece, x, y, NorthEast);
-		CheckDirection(piece, x, y, East);
-		CheckDirection(piece, x, y, SouthEast);
-		CheckDirection(piece, x, y, South);
-		CheckDirection(piece, x, y, SouthWest);
-		CheckDirection(piece, x, y, West);
-		CheckDirection(piece, x, y, NorthWest);
-		CheckMove(piece, x + 1, y + 2);
-		CheckMove(piece, x - 1, y + 2);
-		CheckMove(piece, x + 2, y + 1);
-		CheckMove(piece, x + 2, y - 1);
-		CheckMove(piece, x - 2, y + 1);
-		CheckMove(piece, x - 2, y - 1);
-		CheckMove(piece, x + 1, y - 2);
-		CheckMove(piece, x - 1, y - 2);
+		GetAmazonMoves(piece, x, y);
 		break;
 	default:
 		ChessBoard::GetMoves(piece, x, y);

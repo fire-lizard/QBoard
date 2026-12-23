@@ -75,7 +75,7 @@ void CapablancaChessBoard::GetMoves(const std::optional<Piece>& piece, int x, in
             if (GetData(0, y) != std::nullopt)
             {
                 const std::optional<Piece> cp = GetData(0, y);
-                if (!cp->HasMoved && cp->Type == Rook && GetData(1, y) == std::nullopt && GetData(2, y) == std::nullopt && GetData(3, y) == std::nullopt && GetData(4, y) == std::nullopt)
+                if (!cp->HasMoved && cp->Type == Rook && FindNearestPiece(x, y, West) == std::pair(0, y))
                 {
                     if ((piece->Colour == White && _wqc == true) || (piece->Colour == Black && _bqc == true))
                     {
@@ -86,7 +86,7 @@ void CapablancaChessBoard::GetMoves(const std::optional<Piece>& piece, int x, in
             if (GetData(9, y) != std::nullopt)
             {
                 const std::optional<Piece> cp = GetData(9, y);
-                if (!cp->HasMoved && cp->Type == Rook && GetData(6, y) == std::nullopt && GetData(7, y) == std::nullopt && GetData(8, y) == std::nullopt)
+                if (!cp->HasMoved && cp->Type == Rook && FindNearestPiece(x, y, East) == std::pair(9, y))
                 {
                     if ((piece->Colour == White && _wkc == true) || (piece->Colour == Black && _bkc == true))
                     {

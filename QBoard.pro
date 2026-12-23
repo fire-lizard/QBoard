@@ -23,6 +23,10 @@ SOURCES += main.cpp\
     AtomicChessBoard.cpp \
     CrazyHouseBoard.cpp \
     FalconChessBoard.cpp \
+    EmbassyChessBoard.cpp \
+    MaharajaChessBoard.cpp \
+    GreatChessBoard.cpp \
+    UltimaChessBoard.cpp \
     CylinderChessBoard.cpp \
     KnightmateChessBoard.cpp \
     CapablancaChessBoard.cpp \
@@ -96,6 +100,10 @@ HEADERS  += mainwindow.h \
     AtomicChessBoard.h \
     CrazyHouseBoard.h \
     FalconChessBoard.h \
+    EmbassyChessBoard.h \
+    MaharajaChessBoard.h \
+    GreatChessBoard.h \
+    UltimaChessBoard.h \
     CylinderChessBoard.h \
     KnightmateChessBoard.h \
     CapablancaChessBoard.h \

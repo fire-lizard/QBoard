@@ -220,6 +220,10 @@
     <ClCompile Include="CylinderChessBoard.cpp" />
     <ClCompile Include="editor.cpp" />
     <ClCompile Include="FalconChessBoard.cpp" />
+    <ClCompile Include="EmbassyChessBoard.cpp" />
+    <ClCompile Include="MaharajaChessBoard.cpp" />
+    <ClCompile Include="GreatChessBoard.cpp" />
+    <ClCompile Include="UltimaChessBoard.cpp" />
     <ClCompile Include="KnightmateChessBoard.cpp" />
     <ClCompile Include="PieceStorage.cpp" />
     <ClCompile Include="ChancellorChessBoard.cpp" />
@@ -294,6 +298,10 @@
     <ClInclude Include="CrazyHouseBoard.h" />
     <ClInclude Include="CylinderChessBoard.h" />
     <ClInclude Include="FalconChessBoard.h" />
+    <ClInclude Include="EmbassyChessBoard.h" />
+    <ClInclude Include="MaharajaChessBoard.h" />
+    <ClInclude Include="GreatChessBoard.h" />
+    <ClInclude Include="UltimaChessBoard.h" />
     <ClInclude Include="KnightmateChessBoard.h" />
     <ClInclude Include="PieceStorage.h" />
     <ClInclude Include="ChancellorChessBoard.h" />

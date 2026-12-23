@@ -20,7 +20,7 @@ struct Move
 class EngineOutputHandler
 {
 public:
-	static QByteArray ExtractMove(const QByteArray& buf, EngineProtocol engineProtocol, GameVariant gameVariant);
+	static QByteArray ExtractMove(const QByteArray& buf, EngineProtocol engineProtocol, GameVariant gameVariant, const Board* board = nullptr);
     static Move ByteArrayToMove(QByteArray moveArray, EngineProtocol engineProtocol, int width, int height);
 	static QByteArray MoveToByteArray(Move m, EngineProtocol engineProtocol, int width, int height);
 	static QByteArray KoShogiShootToText(const QByteArray& moveArray);
@@ -32,6 +32,7 @@ public:
 	static QString TrySetFenToBoard(Board* board, const QByteArray& str, GameVariant gameVariant);
 	static QString GetFenFromBoard(Board* board, GameVariant gameVariant, PieceColour sideToMove);
 	static bool HasHoldingsField(GameVariant gameVariant);
+	static bool TakesOwnRook(const Board* board, int x1, int y1, int x2, int y2);
 	static void CalculateCheck(Board* board, PieceColour pieceColour, std::vector<std::pair<int, int>>& moves, int oldX, int oldY, int newX, int newY);
     static void CalculateXiangqiCheck(Board* board, std::vector<std::pair<int, int>>& moves, int oldX, int oldY, int newX, int newY);
     static std::vector<std::pair<int, int>> GetPieceLocations(const Board* board, PieceType pieceType, PieceColour pieceColour);
@@ -46,6 +47,7 @@ public:
 	static char SeirawanPieceChar(PieceType seirawanPiece);
 	static PieceType SeirawanCharPiece(char letter);
 	static qsizetype CutAtLastCompleteMove(const QByteArray& buffer);
+	static void FollowSetup(Board* board, const QByteArray& buf, GameVariant gameVariant);
 	static Move CastlingToMove(const QByteArray& c, const Board* board, PieceColour currentPlayer);
 	static bool IsCastling(const QByteArray& moveArray, const Board* board, GameVariant gameVariant,
 		int x1, int y1, int x2, int y2);

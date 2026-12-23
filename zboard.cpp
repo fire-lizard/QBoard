@@ -40,6 +40,7 @@ void ZBoard::Setup(int width, int height, GameVariant gameVariant, PieceStyle pi
 	case AtomicChess:
 	case CylinderChess:
 	case CrazyHouse:
+	case MaharajaChess:
 		Fill(std::size(ChessPieces), ChessPieces);
 		break;
 	case KnightmateChess:
@@ -50,6 +51,7 @@ void ZBoard::Setup(int width, int height, GameVariant gameVariant, PieceStyle pi
 		break;
 	case CapablancaChess:
 	case GothicChess:
+	case EmbassyChess:
 	case GrandChess:
 	case SeirawanChess:
 		Fill(std::size(GothicChessPieces), GothicChessPieces);
@@ -57,6 +59,12 @@ void ZBoard::Setup(int width, int height, GameVariant gameVariant, PieceStyle pi
 	case JanusChess:
 	case ModernChess:
 		Fill(std::size(JanusChessPieces), JanusChessPieces);
+		break;
+	case GreatChess:
+		Fill(std::size(GreatChessPieces), GreatChessPieces);
+		break;
+	case UltimaChess:
+		Fill(std::size(UltimaChessPieces), UltimaChessPieces);
 		break;
 	case OmegaChess:
 		Fill(std::size(OmegaChessPieces), OmegaChessPieces);

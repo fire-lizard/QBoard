@@ -69,23 +69,29 @@ bool EngineOutputHandler::IsLionMove(const std::optional<Piece>& piece, int x1, 
 	return false;
 }
 
+// A king moving onto its own rook: how the boards spell castling.
+bool EngineOutputHandler::TakesOwnRook(const Board* board, int x1, int y1, int x2, int y2)
+{
+	const std::optional<Piece> king = board->GetData(x1, y1), rook = board->GetData(x2, y2);
+	return king != std::nullopt && king->Type == King && rook != std::nullopt && rook->Type == Rook && rook->Colour == king->Colour;
+}
+
 void EngineOutputHandler::CalculateCheck(Board* board, PieceColour pieceColour, std::vector<std::pair<int, int>>& moves, int oldX, int oldY, int newX, int newY)
 {
+	// The castling king never stops on the rook's square, so an attack on that is no obstacle; the
+	// squares it does cross are tested when the move is made.
+	if (TakesOwnRook(board, oldX, oldY, newX, newY)) return;
 	Board* brd = board->Clone();
 	brd->GetMoves(board->GetData(oldX, oldY), oldX, oldY);
 	brd->Move(oldX, oldY, newX, newY);
     const auto location = brd->GetPieceLocation(King, pieceColour);
 	const int kx = location.first;
 	const int ky = location.second;
-	auto opponentMoves = brd->GetAllMoves(pieceColour == White ? Black : White);
-	std::ranges::for_each(opponentMoves, [&](const std::tuple<int, int, int, int>& t)
+	if (brd->IsSquareUnderAttack(kx, ky, pieceColour))
 	{
-		if (std::get<2>(t) == kx && std::get<3>(t) == ky)
-		{
-			board->RemoveMove(newX, newY);
-			RemoveMove(moves, newX, newY);
-		}
-	});
+		board->RemoveMove(newX, newY);
+		RemoveMove(moves, newX, newY);
+	}
 	delete brd;
 }
 
@@ -141,7 +147,7 @@ std::vector<std::pair<int, int>> EngineOutputHandler::GetPieceLocations(const Bo
 	return result;
 }
 
-QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtocol engineProtocol, GameVariant gameVariant)
+QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtocol engineProtocol, GameVariant gameVariant, const Board* board)
 {
     // Handling Castling
 	if (engineProtocol == XBoard && std::ranges::find(chessVariants, gameVariant) != std::end(chessVariants))
@@ -211,7 +217,7 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
     else if (gameVariant == CapablancaChess ||
 			 gameVariant == GothicChess || gameVariant == JanusChess || gameVariant == GrandChess ||
 			 gameVariant == OmegaChess || gameVariant == CourierChess || gameVariant == GrandeAcedrex ||
-			 gameVariant == FalconChess)
+			 gameVariant == FalconChess || gameVariant == EmbassyChess || gameVariant == GreatChess)
     {
         static const QString _bbre = R"(^move ([a-s])(1[0-6]|[0-9])([a-s])(1[0-6]|[0-9])([nbrqfjacwmM])?)";
         QRegularExpression regexp = QRegularExpression(_bbre, QRegularExpression::MultilineOption);
@@ -317,6 +323,7 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
         static const QString _sgre = R"(^move ([RBGSNLPFCWKHDYa-i])(@|[1-9])([a-i])([1-9])(\+)?)";
         static const QString _xbre = R"(^move ([a-i])([0-9])([a-i])([0-9])([+nbrqfjacwmM])?)";
         static const QString _chre = R"(^move ([PNBRQa-h])(@|[1-8])([a-h])([1-8])([nbrq])?)";
+        static const QString _ulre = R"(^move ([0a-h])(@|[1-8])([a-h])([1-8]))"; // "0@e4" is a frozen piece leaving the board
         QRegularExpression regexp;
         if (gameVariant == Sittuyin)
         {
@@ -325,6 +332,10 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
         else if (gameVariant == CrazyHouse)
         {
             regexp = QRegularExpression(_chre, QRegularExpression::MultilineOption);
+        }
+        else if (gameVariant == UltimaChess)
+        {
+            regexp = QRegularExpression(_ulre, QRegularExpression::MultilineOption);
         }
         else if (gameVariant == MusketeerChess || gameVariant == SeirawanChess)
         {
@@ -354,6 +365,13 @@ QByteArray EngineOutputHandler::ExtractMove(const QByteArray& buf, EngineProtoco
             result.push_back(secondDigit[0].toLatin1());
             if (!promotionChar.isEmpty()) result.push_back(promotionChar[0].toLatin1());
         }
+    }
+    // Nebiyu says "0@e4" for a piece leaving the board but only takes it with the piece's own letter
+    // ("X@e4"), so with the board still as it was before the move, put that in for the other engine.
+    if (board != nullptr && result.startsWith("0@"))
+    {
+        const std::string code = board->GetStringCode(result[2] - 'a', board->GetHeight() - (result[3] - '0'));
+        if (!code.empty()) result[0] = code[0];
     }
     return result;
 }
@@ -443,19 +461,20 @@ std::pair<int, int> EngineOutputHandler::CastlingTargets(GameVariant gameVariant
 {
     const bool kingside = rookX > kingX;
     int step = 2;
-    if (gameVariant == CapablancaChess || gameVariant == GothicChess || gameVariant == FalconChess) step = 3;
+    if (gameVariant == CapablancaChess || gameVariant == GothicChess || gameVariant == FalconChess ||
+        gameVariant == EmbassyChess) step = 3;
     else if (gameVariant == JanusChess) step = kingside ? 4 : 3;
     const int kingTo = kingside ? kingX + step : kingX - step;
     return { kingTo, kingside ? kingTo - 1 : kingTo + 1 };
 }
 
-// The rank number as the engine counts it. Musketeer's gating rows and Grand/Xiangqi/Janggi's own
+// The rank number as the engine counts it. Musketeer's gating rows and Grand/Great/Xiangqi/Janggi's own
 // numbering hold the back rank one row inside the array, so the plain height - y is off by one for
 // them and the engine is handed a move on a rank the piece is not standing on.
 int EngineOutputHandler::EngineRank(GameVariant gameVariant, int height, int y)
 {
     return gameVariant == Xiangqi || gameVariant == Janggi || gameVariant == GrandChess ||
-           gameVariant == MusketeerChess
+           gameVariant == GreatChess || gameVariant == MusketeerChess
         ? height - y - 1 : height - y;
 }
 
@@ -513,6 +532,7 @@ bool EngineOutputHandler::IsCastling(const QByteArray& moveArray, const Board* b
 	if (moveArray.contains("O-O")) return true;
 	const std::optional<Piece> king = board->GetData(x1, y1);
 	if (y1 != y2 || abs(x1 - x2) <= 1 || king == std::nullopt || king->Type != King) return false;
+	if (gameVariant == MaharajaChess && king->Colour == White) return false; // the Maharaja slides like a queen
 	const std::optional<Piece> target = board->GetData(x2, y2);
 	return x2 == CastlingTargets(gameVariant, x1, x2).first ||
 	       (target != std::nullopt && target->Type == Rook && target->Colour == king->Colour);
@@ -527,8 +547,8 @@ bool EngineOutputHandler::IsCastling(const QByteArray& moveArray, const Board* b
 void EngineOutputHandler::PromoteIfUnmarked(Board* board, GameVariant gameVariant, int x2, int y2)
 {
 	// Sittuyin promotes on a diagonal and usually in place ("d5d5f"), not by arriving anywhere, so
-	// a pawn on its last rank there is still a pawn.
-	if (gameVariant == Sittuyin) return;
+	// a pawn on its last rank there is still a pawn. Ultima has no promotion at all.
+	if (gameVariant == Sittuyin || gameVariant == UltimaChess) return;
 	const std::optional<Piece> piece = board->GetData(x2, y2);
 	if (piece == std::nullopt || piece->Type != Pawn) return;
 	// How far inside the array the promotion row sits. Musketeer's gating rows and Omega's wizard
@@ -582,6 +602,22 @@ int EngineOutputHandler::ApplyCastling(Board* board, GameVariant gameVariant, in
     return kingTo;
 }
 
+// An engine may follow a move with "setup <FEN>", its way of showing a GUI what the move did on the
+// board in a game the GUI need not know the rules of. Nebiyu does so after every move in Ultima, its
+// own and ours, and there it has the last word: it differs from the published rules on what a
+// Chameleon may capture in one go (it pinches on one of the diagonals, and does not withdraw while
+// leaping), and a piece only one of the two boards still has would spoil the rest of the game. The
+// "setup" that opens a game has the piece table in brackets first and is not a position to follow.
+void EngineOutputHandler::FollowSetup(Board* board, const QByteArray& buf, GameVariant gameVariant)
+{
+	static const QRegularExpression regexp(R"(^setup ([^\s(]+ [wb]) )", QRegularExpression::MultilineOption);
+	QByteArray fen;
+	// Only what comes after the engine's own move, if that is in here: an earlier one is from before it
+	const QByteArray last = buf.mid(std::max<qsizetype>(0, buf.lastIndexOf("move ")));
+	for (const QRegularExpressionMatch& match : regexp.globalMatch(last)) fen = match.captured(1).toLatin1();
+	if (!fen.isEmpty() && *board != fen.split(' ').first().toStdString()) TrySetFenToBoard(board, fen, gameVariant);
+}
+
 void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::shared_ptr<Engine>& engine, Board * board, QTextEdit * textEdit,
 	GameVariant gameVariant, EngineOutput engineOutput, PieceColour currentPlayer)
 {
@@ -599,7 +635,11 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
     {
         textEdit->setText(engineOutput == Verbose ? buf : moveArray);
     }
-	if (moveArray.isEmpty()) return;
+	if (moveArray.isEmpty())
+	{
+		if (gameVariant == UltimaChess) FollowSetup(board, buf, gameVariant);
+		return;
+	}
     const Move m = moveArray.contains("O-O") ?
         CastlingToMove(moveArray, board, currentPlayer) :
         ByteArrayToMove(moveArray, engine->GetType(), board->GetWidth(), board->GetHeight());
@@ -923,6 +963,16 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
     }
     else if (std::ranges::find(chessVariants, gameVariant) != std::end(chessVariants))
 	{
+		if (gameVariant == GreatChess) // ranks count from 0 on a ten-rank board
+		{
+			y1--;
+			y2--;
+		}
+		if (gameVariant == UltimaChess && moveArray[1] == '@') // the frozen piece on that square leaves the board
+		{
+			x1 = x2;
+			y1 = y2;
+		}
     	if (gameVariant == CrazyHouse && (moveArray[1] == '@' || moveArray[1] == '*'))
 		{
             const PieceType dropped = StringManager::StringCode2PieceType(gameVariant, std::string(1, moveArray[0]));
@@ -1312,6 +1362,7 @@ void EngineOutputHandler::ReadStandardOutput(const QByteArray& buf, const std::s
             }
         }
 	}
+	if (gameVariant == UltimaChess) FollowSetup(board, buf, gameVariant);
 }
 
 int EngineOutputHandler::GetEnPassantRank(GameVariant gameVariant, PieceColour pieceColour, const char y)

@@ -16,6 +16,8 @@ public:
 	std::string GetPGN();
 
 protected:
+	virtual char PgnLetter(PieceType pieceType) const;
+
 	std::string _pgn;
 
 private:
@@ -32,7 +34,13 @@ private:
         {Champion, 'C'},
         {Wizard, 'W'},
 		{Nightrider, 'N'},
-		{Silver, 'M'}
+		{Silver, 'M'},
+		{Amazon, 'G'},
+		{Withdrawer, 'W'},
+		{LongLeaper, 'L'},
+		{Coordinator, 'C'},
+		{Immobilizer, 'I'},
+		{Chameleon, 'X'}
 	};
 
 	PieceType _initialSetup[8][8] = {

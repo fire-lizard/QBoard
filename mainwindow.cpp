@@ -553,6 +553,8 @@ void MainWindow::on_actionSave_triggered()
 					chessVariant = "[Variant \"falcon\"]\n\n";
 				else if (gameVariant == KnightmateChess)
 					chessVariant = "[Variant \"knightmate\"]\n\n";
+				else if (gameVariant == EmbassyChess || gameVariant == MaharajaChess || gameVariant == GreatChess || gameVariant == UltimaChess)
+					chessVariant = "[Variant \"" + EngineManager::GameVariantToShortString(gameVariant) + "\"]\n\n";
 				const QString result = "[Result \"*\"]\n";
 				const QString pgn = QString::fromStdString(dynamic_cast<ShatranjBoard*>(this->ui->vboard->GetBoard())->GetPGN());
                 str = (evt + site + currentDate + currentRound + whiteName + blackName + result + chessVariant + pgn).toLatin1();

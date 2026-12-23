@@ -249,7 +249,10 @@ void VBoard::paintEvent(QPaintEvent *)
 				}
 				else if (_board->GetData(i, j) == std::nullopt)
 				{
-					painter.setBrush(_moveColor);
+					// Ultima captures from a distance, so its empty squares can be captures too
+					const bool captures = _gameVariant == UltimaChess &&
+						!dynamic_cast<UltimaChessBoard*>(_board)->Victims(_oldX, _oldY, i, j).empty();
+					painter.setBrush(captures ? _captureColor : _moveColor);
                     if (_gameVariant != KoShogi && _gameVariant != Xiangqi && _gameVariant != Janggi)
                     {
                         painter.drawRect(rect);
@@ -480,6 +483,8 @@ void VBoard::UpdateKingStatus()
 	bool canMove = false;
 	for (const auto& [x, y, nx, ny] : scratch->GetAllMoves(_currentPlayer))
 	{
+		// No need to look at castling: where that is legal, so is the king's first step of it
+		if (EngineOutputHandler::TakesOwnRook(_board, x, y, nx, ny)) continue;
 		Board* trial = _board->Clone();
 		trial->GetMoves(trial->GetData(x, y), x, y);
 		trial->Move(x, y, nx, ny);
@@ -676,13 +681,14 @@ void VBoard::RecordEngineMove(const QByteArray& moveArray, const Move& castling,
 	}
 	const int width = _board->GetWidth();
 	const int height = _board->GetHeight();
+	const int shift = height - EngineOutputHandler::EngineRank(_gameVariant, height, 0); // engines that count ranks from 0
 	const Move m = EngineOutputHandler::ByteArrayToMove(moveArray, engine->GetType(), width, height);
 	if (moveArray.contains('*') || moveArray.contains('@'))
 	{
 		_lastMovePath = { { m.x2, m.y2 } }; // a drop has no origin square, only a square it landed on
 		return;
 	}
-	_lastMovePath = { { m.x1, m.y1 }, { m.x2, m.y2 } };
+	_lastMovePath = { { m.x1, m.y1 - shift }, { m.x2, m.y2 - shift } };
 	for (qsizetype i = 4; i + 3 < moveArray.size(); i += 4) // the further legs of a lion's move
 	{
 		const Move leg = EngineOutputHandler::ByteArrayToMove(moveArray.mid(i, 4), engine->GetType(), width, height);
@@ -916,7 +922,7 @@ void VBoard::mousePressEvent(QMouseEvent* event)
          _gameVariant == OmegaChess || _gameVariant == NightriderChess || _gameVariant == MusketeerChess ||
 		 _gameVariant == AmazonChess || _gameVariant == AtomicChess || _gameVariant == CylinderChess ||
 		 _gameVariant == KnightmateChess || _gameVariant == CrazyHouse || _gameVariant == SeirawanChess ||
-		 _gameVariant == FalconChess) &&
+		 _gameVariant == FalconChess || _gameVariant == EmbassyChess || _gameVariant == MaharajaChess) &&
         _currentPiece != std::nullopt && _currentPiece->Type == King && !_currentPiece->HasMoved &&
         p != std::nullopt && p->Colour == _currentPlayer && p->Type == Rook && !p->HasMoved && _board->IsMovePossible(x, y))
 	{
@@ -979,6 +985,18 @@ void VBoard::mousePressEvent(QMouseEvent* event)
 		}
 		EngineOutputHandler::AddMove(_board, _gameVariant, Pawn, _oldX, _oldY, x, y, 'f', ' ');
 		FinishMove(x, y);
+	}
+	// Ultima: a frozen piece is only offered its own square, and clicking that takes it off the board
+	else if (_gameVariant == UltimaChess && _currentPiece != std::nullopt && x == _oldX && y == _oldY && PossibleMove(x, y))
+	{
+		const char letter = _board->GetStringCode(x, y)[0];
+		_board->Move(x, y, x, y, false);
+		if (engine != nullptr && engine->IsActive())
+		{
+			engine->Move(letter, '@', x, _board->GetHeight() - y, ' ');
+		}
+		EngineOutputHandler::AddMove(_board, _gameVariant, _currentPiece->Type, x, y, x, y, ' ', 'x');
+		FinishMove(x, y, true);
 	}
 	// Lion move
     else if (_currentPiece != std::nullopt && (p == std::nullopt || p->Colour != _currentPlayer) && !CheckRepetition(_oldX, _oldY, x, y))
@@ -1715,12 +1733,10 @@ void VBoard::mousePressEvent(QMouseEvent* event)
         if (_gameVariant != ShoShogi && _gameVariant != ChuShogi && _gameVariant != DaiShogi && _gameVariant != TenjikuShogi &&
             _gameVariant != DaiDaiShogi && _gameVariant != MakaDaiDaiShogi && _gameVariant != KoShogi && _gameVariant != TaiShogi)
 		{
-            for (int index = 0; index < 4; index++)
+			// CalculateCheck erases from _moves, so walk a copy of it
+			for (const auto& [mx, my] : std::vector(_moves))
 			{
-				std::ranges::for_each(_moves, [this, x, y](std::pair<int, int> t)
-				{
-					EngineOutputHandler::CalculateCheck(_board, _currentPlayer, _moves, x, y, t.first, t.second);
-				});
+				EngineOutputHandler::CalculateCheck(_board, _currentPlayer, _moves, x, y, mx, my);
 			}
 		}
 		if (_gameVariant == Sittuyin)
@@ -1931,6 +1947,20 @@ char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
 			promotion = CheckGating(_oldX, _oldY);
 		}
 	}
+	else if (_gameVariant == UltimaChess)
+	{
+		// no promotion
+	}
+	else if (_gameVariant == GreatChess)
+	{
+		if (_currentPiece->Type == Pawn &&
+			((y == _board->GetHeight() - 1 && _currentPiece->Colour == Black) ||
+			(y == 0 && _currentPiece->Colour == White)))
+		{
+			promotion = 'q';
+			_board->Promote(x, y, Queen);
+		}
+	}
 	else if (std::ranges::find(chessVariants, _gameVariant) != std::end(chessVariants))
     {
         if (_currentPiece->Type == Pawn &&
@@ -1943,7 +1973,7 @@ char VBoard::CheckPromotion(const std::optional<Piece>& p, int x, int y)
 			pd->SetEnabled(Nightrider, _gameVariant == NightriderChess);
 			pd->SetEnabled(Falcon, _gameVariant == FalconChess);
 			if (_gameVariant == Chess || _gameVariant == NightriderChess || _gameVariant == CrazyHouse ||
-				_gameVariant == FalconChess)
+				_gameVariant == FalconChess || _gameVariant == MaharajaChess)
             {
                 pd->SetEnabled(Archbishop, false);
                 pd->SetEnabled(Chancellor, false);
@@ -2305,6 +2335,18 @@ void VBoard::SetGameVariant(GameVariant gameVariant)
 		break;
 	case FalconChess:
 		_board = new FalconChessBoard();
+		break;
+	case EmbassyChess:
+		_board = new EmbassyChessBoard();
+		break;
+	case MaharajaChess:
+		_board = new MaharajaChessBoard();
+		break;
+	case GreatChess:
+		_board = new GreatChessBoard();
+		break;
+	case UltimaChess:
+		_board = new UltimaChessBoard();
 		break;
 	case KnightmateChess:
 		_board = new KnightmateChessBoard();
@@ -2877,7 +2919,7 @@ void VBoard::whiteEngineReadyReadStandardOutput()
 		QMessageBox::information(this, "Game over", "White engine declares a win");
 		return;
 	}
-	const QByteArray moveArray = EngineOutputHandler::ExtractMove(buf, _whiteEngine->GetType(), _gameVariant);
+	const QByteArray moveArray = EngineOutputHandler::ExtractMove(buf, _whiteEngine->GetType(), _gameVariant, _board);
 	if (!moveArray.isEmpty()) PreviewPosition(nullptr); // the move is played on the game, not on the position on show
 	// Read the king off the board before ReadStandardOutput moves it: an "O-O" reply names no
 	// squares, and the opponent has to be told the king's own from-to.
@@ -2886,7 +2928,14 @@ void VBoard::whiteEngineReadyReadStandardOutput()
 		: Move{ .x1 = -1, .y1 = -1, .x2 = -1, .y2 = -1 };
 	EngineOutputHandler::ReadStandardOutput(buf, _whiteEngine, _board, _textEdit2, _gameVariant, _engineOutput, White);
 	RecordEngineMove(moveArray, castling, _whiteEngine, White);
-	if (!moveArray.isEmpty()) PushHistory(Black);
+	// Anything else an engine says - its features, its thinking, the "setup" Nebiyu puts before its move
+	// in Ultima - leaves the turn where it is.
+	if (moveArray.isEmpty())
+	{
+		this->repaint();
+		return;
+	}
+	PushHistory(Black);
 	if (_blackEngine != nullptr && _blackEngine->IsActive())
 	{
 		if (!EngineOutputHandler::RelayMove(_blackEngine, moveArray, castling, _board, _gameVariant)) return;
@@ -2988,7 +3037,7 @@ void VBoard::blackEngineReadyReadStandardOutput()
 		QMessageBox::information(this, "Game over", "Black engine declares a win");
 		return;
 	}
-	const QByteArray moveArray = EngineOutputHandler::ExtractMove(buf, _blackEngine->GetType(), _gameVariant);
+	const QByteArray moveArray = EngineOutputHandler::ExtractMove(buf, _blackEngine->GetType(), _gameVariant, _board);
 	if (!moveArray.isEmpty()) PreviewPosition(nullptr); // the move is played on the game, not on the position on show
 	// See the White handler: the second engine needs coordinates, and they have to be read before
 	// ReadStandardOutput moves the king off them.
@@ -2997,7 +3046,12 @@ void VBoard::blackEngineReadyReadStandardOutput()
 		: Move{ .x1 = -1, .y1 = -1, .x2 = -1, .y2 = -1 };
 	EngineOutputHandler::ReadStandardOutput(buf, _blackEngine, _board, _textEdit, _gameVariant, _engineOutput, Black);
 	RecordEngineMove(moveArray, castling, _blackEngine, Black);
-	if (!moveArray.isEmpty()) PushHistory(White);
+	if (moveArray.isEmpty()) // see the White handler
+	{
+		this->repaint();
+		return;
+	}
+	PushHistory(White);
 	if (_whiteEngine != nullptr && _whiteEngine->IsActive())
 	{
 		if (!EngineOutputHandler::RelayMove(_whiteEngine, moveArray, castling, _board, _gameVariant)) return;

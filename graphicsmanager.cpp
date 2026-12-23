@@ -2,8 +2,9 @@
 
 void GraphicsManager::DrawPiece(QPainter& painter, Piece p, GameVariant gameVariant, PieceStyle pieceStyle, int w, int h, int i, int j)
 {
-    const QPixmap pixmap(GetImageFileName(gameVariant, pieceStyle, p.Colour, p.Type, p.IsPromoted));
+    QPixmap pixmap(GetImageFileName(gameVariant, pieceStyle, p.Colour, p.Type, p.IsPromoted));
     if (pixmap.isNull()) return;
+    if (p.Type == Immobilizer) pixmap = pixmap.transformed(QTransform::fromScale(1, -1)); // the upside-down rook of an Ultima set
     const QSize size = pixmap.size().scaled(w - w / 8, h - h / 8, Qt::KeepAspectRatio);
     painter.drawPixmap(i * w + (w - size.width()) / 2, j * h + (h - size.height()) / 2,
         size.width(), size.height(), pixmap);
@@ -128,6 +129,10 @@ QString GraphicsManager::GetResourcePrefix(GameVariant gameVariant, PieceStyle p
     case MusketeerChess:
     case SeirawanChess:
     case GrandeAcedrex:
+    case EmbassyChess:
+    case MaharajaChess:
+    case GreatChess:
+    case UltimaChess:
         return ":/pieces_eur/images/images_gen/";
     }
     return "";
@@ -225,6 +230,8 @@ QString GraphicsManager::GetImageFileName(GameVariant gameVariant, PieceStyle pi
     case CylinderChess:
     case SeirawanChess:
     case CrazyHouse:
+    case EmbassyChess:
+    case GreatChess:
         if (pieceStyle == Asian3) imageFileName = GetChessImageFileName(pieceColour, pieceType);
         else if (pieceStyle == Asian4) imageFileName = GetChessImageFileName2(pieceColour, pieceType);
         else imageFileName = GetImageFileName(pieceColour, pieceType, isPromoted);
@@ -243,6 +250,13 @@ QString GraphicsManager::GetImageFileName(GameVariant gameVariant, PieceStyle pi
         break;
     case KnightmateChess:
         imageFileName = GetKnightmateChessImageFileName(pieceColour, pieceType);
+        break;
+    case MaharajaChess:
+        imageFileName = pieceType == King && pieceColour == White ?
+            "WhitePrincess.png" : GetImageFileName(pieceColour, pieceType, isPromoted);
+        break;
+    case UltimaChess:
+        imageFileName = GetUltimaChessImageFileName(pieceColour, pieceType);
         break;
     case Makruk:
         if (pieceStyle == European) imageFileName = GetImageFileName(pieceColour, pieceType, isPromoted);
@@ -348,6 +362,7 @@ QString GraphicsManager::GetImageFileName(PieceColour pieceColour, PieceType pie
     case Aanca:
         return colour + "Hawk.png";
     case Giraffe:
+    case Amazon:
         return colour + "Camel.png";
     case Champion:
         return colour + "Viking.png";
@@ -423,6 +438,24 @@ QString GraphicsManager::GetFalconChessImageFileName(PieceColour pieceColour, Pi
     else
     {
         return GetImageFileName(pieceColour, pieceType, isPromoted);
+    }
+}
+
+QString GraphicsManager::GetUltimaChessImageFileName(PieceColour pieceColour, PieceType pieceType)
+{
+    switch (pieceType)
+    {
+    case Withdrawer:
+        return GetImageFileName(pieceColour, Queen, false);
+    case LongLeaper:
+        return GetImageFileName(pieceColour, Knight, false);
+    case Chameleon:
+        return GetImageFileName(pieceColour, Bishop, false);
+    case Coordinator:
+    case Immobilizer:
+        return GetImageFileName(pieceColour, Rook, false);
+    default:
+        return GetImageFileName(pieceColour, pieceType, false);
     }
 }
 
